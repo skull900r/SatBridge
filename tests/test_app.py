@@ -187,7 +187,7 @@ def test_auth_csrf_rate_limit_and_secret_isolation(isolated_app) -> None:
         "port": 5004,
         "lan_only_media": True,
         "ssdp_enabled": True,
-        "github_repo": "skull900r/opensat",
+        "github_repo": "skull900r/satbridge",
         "auto_update_enabled": False,
         "gdrive_backup_enabled": False,
         "gdrive_rclone_remote": "gdrive:Backups/SatBridge/snapshots",

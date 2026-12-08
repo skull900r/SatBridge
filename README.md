@@ -38,8 +38,8 @@ Open `http://127.0.0.1:5004/` and complete the first-boot admin password wizard 
 ## Production Installation (Debian / Ubuntu / Linux Mint)
 
 ```bash
-git clone https://github.com/skull900r/opensat.git
-cd opensat
+git clone https://github.com/skull900r/satbridge.git
+cd satbridge
 sudo ./install.sh
 ```
 

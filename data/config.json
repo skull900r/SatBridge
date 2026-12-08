@@ -7,7 +7,7 @@
   "gdrive_backup_enabled": false,
   "gdrive_rclone_config_path": "/opt/satbridge/data/rclone.conf",
   "gdrive_rclone_remote": "gdrive:Backups/SatBridge/snapshots",
-  "github_repo": "skull900r/opensat",
+  "github_repo": "skull900r/satbridge",
   "lan_only_media": true,
   "port": 5004,
   "region": "england_hd_west_midlands",
