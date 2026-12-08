@@ -177,17 +177,29 @@ def create_app(
             if not ch.encrypted
         ]
 
+    @app.get("/static/logos/{filename}")
+    async def channel_logo(filename: str) -> Response:
+        if not filename.endswith((".svg", ".png")) or "/" in filename or ".." in filename or "\\" in filename:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found.")
+        logos_dir = (Path(__file__).resolve().parent / "static" / "logos").resolve()
+        target = (logos_dir / filename).resolve()
+        if target.parent != logos_dir or not target.is_file():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found.")
+        media = "image/svg+xml" if filename.endswith(".svg") else "image/png"
+        return Response(content=target.read_bytes(), media_type=media)
+
     @app.get("/playlist.m3u", response_class=PlainTextResponse)
     async def playlist_m3u(request: Request) -> PlainTextResponse:
         base = _base_url(request)
         channels = config_store.load_channels().channels
-        lines = [f'#EXTM3U url-tvg="{base}/epg.xml"']
+        lines = [f'#EXTM3U url-tvg="{base}/epg.xml" x-tvg-url="{base}/epg.xml"']
         for ch in channels:
             if ch.encrypted:
                 continue
+            logo_url = f"{base}{ch.logo_url}" if ch.logo_url.startswith("/") else ch.logo_url
             lines.append(
-                f'#EXTINF:-1 tvg-id="{ch.epg_id}" tvg-chno="{ch.lcn}" '
-                f'tvg-name="{ch.name}" group-title="Freesat UK",{ch.name}'
+                f'#EXTINF:-1 tvg-id="{ch.service_id}" tvg-chno="{ch.lcn}" '
+                f'tvg-name="{ch.name}" tvg-logo="{logo_url}" group-title="{ch.category}",{ch.name}'
             )
             lines.append(f"{base}/stream/{ch.lcn}")
         return PlainTextResponse("\n".join(lines) + "\n", media_type="audio/x-mpegurl")

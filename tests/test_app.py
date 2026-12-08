@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import stat
 import sys
 import tarfile
@@ -20,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.backup import MAX_RESTORE_BYTES
-from app.freesat import decode_freesat_huffman, filter_and_map_services
+from app.freesat import classify_lcn_category, decode_freesat_huffman, filter_and_map_services
 from app.main import create_app
 from app.security import is_private_lan_ip
 
@@ -102,7 +103,10 @@ def test_hdhomerun_discovery_m3u_xmltv_and_headers(isolated_app) -> None:
 
     r_m3u = client.get("/playlist.m3u")
     assert r_m3u.status_code == 200
-    assert r_m3u.text.startswith("#EXTM3U")
+    m3u_lines = r_m3u.text.strip().splitlines()
+    assert m3u_lines[0].startswith('#EXTM3U url-tvg="http://')
+    assert '/epg.xml" x-tvg-url="http://' in m3u_lines[0]
+    assert m3u_lines[0].endswith('/epg.xml"')
     assert "BBC One West Midlands HD" in r_m3u.text
     assert "/stream/101" in r_m3u.text
 
@@ -114,6 +118,19 @@ def test_hdhomerun_discovery_m3u_xmltv_and_headers(isolated_app) -> None:
     programmes = root.findall("programme")
     assert len(channels) == 5
     assert len(programmes) >= 15
+    epg_channel_ids = {ch.attrib["id"] for ch in channels}
+
+    extinf_lines = [ln for ln in m3u_lines if ln.startswith("#EXTINF:")]
+    assert len(extinf_lines) == 5
+    for ln in extinf_lines:
+        tvg_id_m = re.search(r'tvg-id="([^"]+)"', ln)
+        group_m = re.search(r'group-title="([^"]+)"', ln)
+        logo_m = re.search(r'tvg-logo="([^"]+)"', ln)
+        assert tvg_id_m and tvg_id_m.group(1) in epg_channel_ids
+        assert group_m and group_m.group(1) == "Entertainment"
+        assert logo_m and "/static/logos/" in logo_m.group(1)
+        logo_path = "/" + logo_m.group(1).split("/", 3)[-1]
+        assert client.get(logo_path).status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +280,18 @@ def test_freesat_encrypted_exclusion_and_huffman() -> None:
     ]
     mapped = filter_and_map_services(raw, "england_hd_west_midlands")
     assert [c.lcn for c in mapped] == [101]
+    assert mapped[0].category == "Entertainment"
+    assert mapped[0].epg_id == "6941"
+    assert mapped[0].logo_url == "/static/logos/bbc-one.svg"
+
+    assert classify_lcn_category(101) == "Entertainment"
+    assert classify_lcn_category(200) == "News"
+    assert classify_lcn_category(305) == "Movies"
+    assert classify_lcn_category(410) == "Lifestyle"
+    assert classify_lcn_category(502) == "Music"
+    assert classify_lcn_category(601) == "Kids"
+    assert classify_lcn_category(700) == "Radio"
+    assert classify_lcn_category(999) == "General"
 
     # Plain UTF-8 DVB text (0x15 prefix) and Freesat Huffman (0x1F prefix)
     assert decode_freesat_huffman(b"\x15BBC News") == "BBC News"

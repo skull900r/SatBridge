@@ -75,6 +75,52 @@ def decode_freesat_huffman(payload: bytes) -> str:
     return "".join(out).strip()
 
 
+def classify_lcn_category(lcn: int) -> str:
+    """Classify a UK Freesat Logical Channel Number into a Sparkle TV / IPTV group category."""
+    if 101 <= lcn <= 199:
+        return "Entertainment"
+    if 200 <= lcn <= 299:
+        return "News"
+    if 300 <= lcn <= 399:
+        return "Movies"
+    if 400 <= lcn <= 499:
+        return "Lifestyle"
+    if 500 <= lcn <= 599:
+        return "Music"
+    if 600 <= lcn <= 699:
+        return "Kids"
+    if 700 <= lcn <= 799:
+        return "Radio"
+    return "General"
+
+
+FREESAT_SERVICE_LOGOS: Dict[int, str] = {
+    6941: "/static/logos/bbc-one.svg",
+    6940: "/static/logos/bbc-two.svg",
+    20800: "/static/logos/itv1.svg",
+    21200: "/static/logos/channel-4.svg",
+    7750: "/static/logos/channel-5.svg",
+}
+
+
+def resolve_channel_logo(service_id: int, name: str) -> str:
+    """Resolve a clean static logo URL by Freesat service ID or normalized channel name."""
+    if service_id in FREESAT_SERVICE_LOGOS:
+        return FREESAT_SERVICE_LOGOS[service_id]
+    norm = name.lower().strip()
+    if "bbc one" in norm or "bbc 1" in norm:
+        return "/static/logos/bbc-one.svg"
+    if "bbc two" in norm or "bbc 2" in norm:
+        return "/static/logos/bbc-two.svg"
+    if "itv1" in norm or "itv 1" in norm or "stv" in norm or "utv" in norm:
+        return "/static/logos/itv1.svg"
+    if "channel 4" in norm:
+        return "/static/logos/channel-4.svg"
+    if "channel 5" in norm:
+        return "/static/logos/channel-5.svg"
+    return "/static/logos/default.svg"
+
+
 def build_mock_channels(region: str) -> List[ChannelEntry]:
     """Generate realistic UK Freesat HD channels tailored to the selected UK region."""
     meta = UK_FREESAT_REGIONS.get(region, UK_FREESAT_REGIONS["england_hd_west_midlands"])
@@ -96,8 +142,10 @@ def build_mock_channels(region: str) -> List[ChannelEntry]:
             fec="3/4",
             hd=True,
             encrypted=False,
+            category=classify_lcn_category(101),
+            logo_url=resolve_channel_logo(6941, bbc_one_name),
             zap_name=bbc_one_name,
-            epg_id="101.freesat.uk",
+            epg_id="6941",
         ),
         ChannelEntry(
             lcn=102,
@@ -113,8 +161,10 @@ def build_mock_channels(region: str) -> List[ChannelEntry]:
             fec="3/4",
             hd=True,
             encrypted=False,
+            category=classify_lcn_category(102),
+            logo_url=resolve_channel_logo(6940, "BBC Two HD"),
             zap_name="BBC Two HD",
-            epg_id="102.freesat.uk",
+            epg_id="6940",
         ),
         ChannelEntry(
             lcn=103,
@@ -130,8 +180,10 @@ def build_mock_channels(region: str) -> List[ChannelEntry]:
             fec="3/4",
             hd=True,
             encrypted=False,
+            category=classify_lcn_category(103),
+            logo_url=resolve_channel_logo(20800, itv_one_name),
             zap_name=itv_one_name,
-            epg_id="103.freesat.uk",
+            epg_id="20800",
         ),
         ChannelEntry(
             lcn=104,
@@ -147,8 +199,10 @@ def build_mock_channels(region: str) -> List[ChannelEntry]:
             fec="5/6",
             hd=True,
             encrypted=False,
+            category=classify_lcn_category(104),
+            logo_url=resolve_channel_logo(21200, "Channel 4 HD"),
             zap_name="Channel 4 HD",
-            epg_id="104.freesat.uk",
+            epg_id="21200",
         ),
         ChannelEntry(
             lcn=105,
@@ -164,8 +218,10 @@ def build_mock_channels(region: str) -> List[ChannelEntry]:
             fec="2/3",
             hd=True,
             encrypted=False,
+            category=classify_lcn_category(105),
+            logo_url=resolve_channel_logo(7750, "Channel 5 HD"),
             zap_name="Channel 5 HD",
-            epg_id="105.freesat.uk",
+            epg_id="7750",
         ),
     ]
 
@@ -265,11 +321,12 @@ def filter_and_map_services(
             continue
         seen_lcns.add(lcn)
         name = str(svc.get("name", f"Channel {lcn}")).strip()
+        sid = int(svc["service_id"])
         result.append(
             ChannelEntry(
                 lcn=lcn,
                 name=name,
-                service_id=int(svc["service_id"]),
+                service_id=sid,
                 tsid=int(svc.get("tsid", 0)),
                 onid=int(svc.get("onid", 2)),
                 frequency_khz=int(svc.get("frequency_khz", FREESAT_HOME_FREQ_KHZ)),
@@ -280,8 +337,10 @@ def filter_and_map_services(
                 fec=str(svc.get("fec", "2/3")),
                 hd=bool(svc.get("hd", "HD" in name.upper())),
                 encrypted=False,
+                category=classify_lcn_category(lcn),
+                logo_url=resolve_channel_logo(sid, name),
                 zap_name=name,
-                epg_id=f"{lcn}.freesat.uk",
+                epg_id=str(sid),
             )
         )
     result.sort(key=lambda c: c.lcn)

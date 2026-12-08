@@ -266,6 +266,8 @@ class ChannelEntry(BaseModel):
     fec: str = Field(default="2/3")
     hd: bool = Field(default=True)
     encrypted: bool = Field(default=False)
+    category: str = Field(default="General", min_length=1, max_length=64)
+    logo_url: str = Field(default="/static/logos/default.svg", max_length=300)
     zap_name: str = Field(..., min_length=1, max_length=120)
     epg_id: str = Field(..., min_length=1, max_length=120)
 
