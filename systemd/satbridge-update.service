@@ -1,0 +1,17 @@
+[Unit]
+Description=SatBridge Nightly EPG Refresh, Update Check & Optional Google Drive Backup
+After=network-online.target satbridge.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=satbridge
+Group=satbridge
+SupplementaryGroups=video
+WorkingDirectory=/opt/satbridge
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/satbridge
+ExecStart=/opt/satbridge/.venv/bin/python -c "import asyncio; from app.config import ConfigStore; from app.backup import BackupManager; from app.updater import UpdateManager; cs=ConfigStore(); cfg=cs.load_config(); bm=BackupManager(cs); um=UpdateManager(cs); asyncio.run(bm.sync_snapshot_to_gdrive()) if cfg.gdrive_backup_enabled else None; asyncio.run(um.apply_update(tuner_busy=False)) if cfg.auto_update_enabled else None"

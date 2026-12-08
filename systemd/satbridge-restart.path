@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch SatBridge restart trigger for zero-sudo service restarts
+
+[Path]
+PathChanged=/opt/satbridge/data/.restart-trigger
+Unit=satbridge-restart.service
+
+[Install]
+WantedBy=multi-user.target

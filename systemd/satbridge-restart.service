@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart SatBridge service upon update or admin trigger
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl restart satbridge.service

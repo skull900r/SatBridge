@@ -1,0 +1,30 @@
+[Unit]
+Description=SatBridge UK Freesat DVB-S2 to Plex/IPTV Appliance
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=satbridge
+Group=satbridge
+SupplementaryGroups=video
+WorkingDirectory=/opt/satbridge
+ExecStart=/opt/satbridge/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 5004
+Restart=on-failure
+RestartSec=5
+
+# Systemd sandboxing & least-privilege hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/satbridge
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+CapabilityBoundingSet=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

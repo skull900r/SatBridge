@@ -1,0 +1,15 @@
+{
+  "auto_update_enabled": false,
+  "device_id": "12345678",
+  "dvb_adapter": 0,
+  "dvb_frontend": 0,
+  "friendly_name": "SatBridge Freesat Tuner",
+  "gdrive_backup_enabled": false,
+  "gdrive_rclone_config_path": "/opt/satbridge/data/rclone.conf",
+  "gdrive_rclone_remote": "gdrive:Backups/SatBridge/snapshots",
+  "github_repo": "skull900r/opensat",
+  "lan_only_media": true,
+  "port": 5004,
+  "region": "england_hd_west_midlands",
+  "ssdp_enabled": true
+}

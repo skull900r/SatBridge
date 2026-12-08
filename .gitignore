@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Runtime secrets & transient appliance state
+data/auth.json
+data/secrets.json
+data/rclone.conf
+data/.restart-trigger
+data/dvb_channels.conf
+data/snapshots/*.tar.gz
+data/snapshots/*/
+data/update_staging/
+data/app_backups/
+*.tmp
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SatBridge — UK Freesat DVB-S2 Appliance</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #162032;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+    .brand { display: flex; align-items: center; gap: 0.75rem; }
+    .brand h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.02em; }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: #0c4a6e;
+      color: #bae6fd;
+    }
+    .badge.ok { background: #14532d; color: #bbf7d0; }
+    .badge.warn { background: #78350f; color: #fde68a; }
+    .badge.err { background: #7f1d1d; color: #fecaca; }
+    main { max-width: 1180px; margin: 1.5rem auto; padding: 0 1.25rem 3rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+    }
+    .card h2 { margin: 0 0 0.85rem; font-size: 1.05rem; color: #e2e8f0; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; }
+    .row { display: flex; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.5rem; font-size: 0.92rem; }
+    .muted { color: var(--muted); }
+    .btn {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      border-radius: 6px;
+      padding: 0.5rem 0.9rem;
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn.secondary { background: #334155; color: var(--text); }
+    .btn.secondary:hover { background: #475569; }
+    .btn.danger { background: #b91c1c; color: #fff; }
+    .btn.danger:hover { background: #dc2626; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.85rem; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin: 0.65rem 0 0.25rem; }
+    input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%;
+      padding: 0.5rem 0.65rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    input[type="checkbox"] { margin-right: 0.4rem; }
+    .check-row { display: flex; align-items: center; margin-top: 0.6rem; font-size: 0.9rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 0.5rem; }
+    th, td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .meter { width: 100%; height: 8px; background: #0f172a; border-radius: 999px; overflow: hidden; margin-top: 0.25rem; }
+    .meter > div { height: 100%; background: var(--ok); transition: width 0.3s ease; }
+    .toast {
+      position: fixed; bottom: 1.25rem; right: 1.25rem;
+      background: #0f172a; border: 1px solid var(--accent);
+      color: var(--text); padding: 0.75rem 1rem; border-radius: 8px;
+      max-width: 380px; display: none; z-index: 50;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    .auth-box { max-width: 420px; margin: 4rem auto; }
+    .hidden { display: none !important; }
+    code { background: var(--panel-alt); padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.85rem; }
+    pre {
+      background: var(--panel-alt); border: 1px solid var(--border);
+      padding: 0.65rem; border-radius: 6px; overflow-x: auto; font-size: 0.82rem; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>SatBridge</h1>
+      <span id="hdr-version" class="badge">v1.0.0</span>
+      <span id="hdr-mode" class="badge warn hidden">MOCK MODE</span>
+    </div>
+    <div id="hdr-controls" class="actions hidden" style="margin-top:0">
+      <button class="btn secondary" id="btn-refresh">Refresh</button>
+      <button class="btn secondary" id="btn-restart">Restart Service</button>
+      <button class="btn danger" id="btn-logout">Sign Out</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- First-Boot Setup Wizard -->
+    <section id="view-setup" class="card auth-box hidden">
+      <h2>First-Boot Admin Setup</h2>
+      <p class="muted">Create a strong administrator password (minimum 10 characters) to unlock SatBridge management controls.</p>
+      <form id="form-setup">
+        <label for="setup-pass">Admin Password</label>
+        <input id="setup-pass" type="password" minlength="10" required autocomplete="new-password">
+        <label for="setup-pass2">Confirm Password</label>
+        <input id="setup-pass2" type="password" minlength="10" required autocomplete="new-password">
+        <div class="actions">
+          <button type="submit" class="btn">Initialize Appliance</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Login View -->
+    <section id="view-login" class="card auth-box hidden">
+      <h2>Administrator Sign In</h2>
+      <p class="muted">Media endpoints remain available on your private LAN. Sign in to manage tuner, backups, and updates.</p>
+      <form id="form-login">
+        <label for="login-pass">Admin Password</label>
+        <input id="login-pass" type="password" required autocomplete="current-password">
+        <div class="actions">
+          <button type="submit" class="btn">Sign In</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Main Dashboard -->
+    <div id="view-dashboard" class="hidden">
+      <div class="grid">
+        <!-- Tuner Telemetry -->
+        <section class="card">
+          <h2>DVB-S2 Tuner Telemetry</h2>
+          <div class="row"><span class="muted">State</span><strong id="t-state">—</strong></div>
+          <div class="row"><span class="muted">Adapter</span><span id="t-adapter">—</span></div>
+          <div class="row"><span class="muted">Active Channel</span><span id="t-channel">Idle</span></div>
+          <div class="row"><span class="muted">RF Lock</span><span id="t-lock">—</span></div>
+          <div class="row"><span class="muted">Signal Strength</span><span id="t-sig">—</span></div>
+          <div class="row"><span class="muted">SNR (C/N)</span><span id="t-snr">—</span></div>
+          <div class="meter"><div id="t-snr-bar" style="width:0%"></div></div>
+          <div class="actions">
+            <button class="btn" id="btn-scan">Scan Freesat Mux (11426.5 H)</button>
+          </div>
+        </section>
+
+        <!-- Plex / IPTV Endpoints -->
+        <section class="card">
+          <h2>Plex DVR &amp; IPTV Endpoints</h2>
+          <div class="row"><span class="muted">HDHomeRun Discover</span><a id="lnk-discover" href="/discover.json" target="_blank" style="color:var(--accent)">/discover.json</a></div>
+          <div class="row"><span class="muted">Channel Lineup</span><a href="/lineup.json" target="_blank" style="color:var(--accent)">/lineup.json</a></div>
+          <div class="row"><span class="muted">M3U Playlist</span><a href="/playlist.m3u" target="_blank" style="color:var(--accent)">/playlist.m3u</a></div>
+          <div class="row"><span class="muted">XMLTV EPG</span><a href="/epg.xml" target="_blank" style="color:var(--accent)">/epg.xml</a></div>
+          <div class="row"><span class="muted">SSDP Discovery</span><span id="st-ssdp">—</span></div>
+          <div class="row"><span class="muted">Lineup Count</span><strong id="st-chcount">0</strong></div>
+          <p class="muted" style="font-size:0.82rem;margin-top:0.75rem">
+            In Plex Live TV &amp; DVR, add <code>http://&lt;host-ip&gt;:5004</code> and point XMLTV Guide to <code>/epg.xml</code>.
+          </p>
+        </section>
+
+        <!-- Software Updates -->
+        <section class="card">
+          <h2>Verified Self-Updater</h2>
+          <div class="row"><span class="muted">Installed Version</span><strong id="u-cur">—</strong></div>
+          <div class="row"><span class="muted">Latest Release</span><strong id="u-lat">Not checked</strong></div>
+          <div class="row"><span class="muted">Repository Auth</span><span id="u-auth">—</span></div>
+          <pre id="u-notes" class="hidden"></pre>
+          <div class="actions">
+            <button class="btn secondary" id="btn-check-update">Check for Updates</button>
+            <button class="btn" id="btn-apply-update" disabled>Apply Update</button>
+            <button class="btn danger" id="btn-rollback">Rollback</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="grid" style="margin-top:1.25rem">
+        <!-- Backup, Restore & Google Drive Sync -->
+        <section class="card">
+          <h2>Backup, Restore &amp; Google Drive Sync</h2>
+          <div class="actions" style="margin-top:0">
+            <a class="btn" href="/api/backup/export?include_secrets=false">Export Backup (.tar.gz)</a>
+            <button class="btn secondary" id="btn-sync-gdrive">Sync to Google Drive</button>
+          </div>
+          <div class="row" style="margin-top:0.85rem"><span class="muted">GDrive rclone Status</span><span id="b-gdrive">—</span></div>
+          <label for="restore-file">Restore Verified Backup Archive (.tar.gz)</label>
+          <input id="restore-file" type="file" accept=".tar.gz,.tgz,application/gzip">
+          <div class="actions">
+            <button class="btn danger" id="btn-restore-upload">Verify &amp; Restore Upload</button>
+          </div>
+          <h3 style="font-size:0.9rem;margin:1rem 0 0.4rem;color:var(--muted)">Local Snapshots (Last 5)</h3>
+          <table>
+            <thead><tr><th>Snapshot ID</th><th>Size</th><th>Action</th></tr></thead>
+            <tbody id="tbl-snapshots"></tbody>
+          </table>
+        </section>
+
+        <!-- Appliance Settings -->
+        <section class="card">
+          <h2>Appliance Settings</h2>
+          <form id="form-config">
+            <label for="cfg-name">Friendly Name</label>
+            <input id="cfg-name" type="text" required>
+
+            <label for="cfg-region">UK Freesat Region</label>
+            <select id="cfg-region"></select>
+
+            <label for="cfg-repo">GitHub Repository (owner/repo)</label>
+            <input id="cfg-repo" type="text" required>
+
+            <label for="cfg-token">GitHub PAT (stored in secrets.json, <span id="cfg-token-status">not set</span>)</label>
+            <input id="cfg-token" type="password" placeholder="Leave blank to keep existing token">
+
+            <label for="cfg-rclone-remote">Google Drive rclone Remote</label>
+            <input id="cfg-rclone-remote" type="text">
+
+            <label for="cfg-rclone-cfg">rclone Config Path</label>
+            <input id="cfg-rclone-cfg" type="text">
+
+            <div class="check-row"><input id="cfg-lan" type="checkbox"><label for="cfg-lan" style="margin:0">Restrict Media Routes to Private LAN</label></div>
+            <div class="check-row"><input id="cfg-ssdp" type="checkbox"><label for="cfg-ssdp" style="margin:0">Enable UPnP/SSDP Discovery</label></div>
+            <div class="check-row"><input id="cfg-gdrive" type="checkbox"><label for="cfg-gdrive" style="margin:0">Enable Automatic Google Drive Backup</label></div>
+
+            <div class="actions">
+              <button type="submit" class="btn">Save Settings</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <!-- Channel Lineup Table -->
+      <section class="card" style="margin-top:1.25rem">
+        <h2>Freesat Channel Lineup</h2>
+        <table>
+          <thead>
+            <tr><th>LCN</th><th>Channel Name</th><th>Format</th><th>Transponder</th><th>Stream</th></tr>
+          </thead>
+          <tbody id="tbl-channels"></tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function getCookie(name) {
+      const m = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
+      return m ? decodeURIComponent(m[2]) : "";
+    }
+
+    function showToast(msg, isError = false) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.style.borderColor = isError ? "var(--err)" : "var(--accent)";
+      el.style.display = "block";
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = "none"; }, 4500);
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (opts.method && opts.method !== "GET") {
+        headers["X-CSRF-Token"] = getCookie("satbridge_csrf");
+      }
+      if (opts.json !== undefined) {
+        headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(opts.json);
+        delete opts.json;
+      }
+      const res = await fetch(path, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Request failed (${res.status})`);
+      }
+      return data;
+    }
+
+    async function loadDashboard() {
+      const [st, cfg, chData, snapData] = await Promise.all([
+        api("/api/status"),
+        api("/api/config"),
+        api("/api/channels"),
+        api("/api/backup/snapshots"),
+      ]);
+
+      $("hdr-version").textContent = "v" + st.version;
+      $("hdr-mode").classList.toggle("hidden", !st.mock_mode);
+      $("t-state").textContent = st.tuner.state.toUpperCase();
+      $("t-adapter").textContent = `/dev/dvb/adapter${st.tuner.adapter}/frontend${st.tuner.frontend}`;
+      $("t-channel").textContent = st.tuner.active_channel_name
+        ? `${st.tuner.active_lcn} ${st.tuner.active_channel_name}`
+        : "Idle";
+      $("t-lock").textContent = st.tuner.lock ? "LOCKED" : "NO LOCK";
+      $("t-sig").textContent = `${st.tuner.signal_strength_dbm} dBm`;
+      $("t-snr").textContent = `${st.tuner.snr_db} dB`;
+      const snrPct = Math.max(0, Math.min(100, (st.tuner.snr_db / 18) * 100));
+      $("t-snr-bar").style.width = `${snrPct.toFixed(0)}%`;
+      $("st-ssdp").textContent = st.ssdp_running ? "Active (239.255.255.250:1900)" : "Standby";
+      $("st-chcount").textContent = String(st.channels_count);
+      $("u-cur").textContent = "v" + st.version;
+
+      // Config form
+      $("cfg-name").value = cfg.friendly_name;
+      $("cfg-repo").value = cfg.github_repo;
+      $("cfg-rclone-remote").value = cfg.gdrive_rclone_remote;
+      $("cfg-rclone-cfg").value = cfg.gdrive_rclone_config_path;
+      $("cfg-lan").checked = !!cfg.lan_only_media;
+      $("cfg-ssdp").checked = !!cfg.ssdp_enabled;
+      $("cfg-gdrive").checked = !!cfg.gdrive_backup_enabled;
+      $("cfg-token-status").textContent = cfg.github_token_configured
+        ? `configured (${cfg.github_token_preview})`
+        : "not set";
+      $("cfg-token").value = "";
+
+      const sel = $("cfg-region");
+      sel.innerHTML = "";
+      for (const [key, label] of Object.entries(cfg.available_regions || {})) {
+        const opt = document.createElement("option");
+        opt.value = key;
+        opt.textContent = label;
+        opt.selected = key === cfg.region;
+        sel.appendChild(opt);
+      }
+
+      // Snapshots
+      const gd = snapData.gdrive || {};
+      $("b-gdrive").textContent = `${gd.last_status || "never"}${gd.last_error ? " — " + gd.last_error : ""}`;
+      const stbody = $("tbl-snapshots");
+      stbody.innerHTML = "";
+      for (const s of (snapData.snapshots || [])) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td><code>${s.snapshot_id}</code></td><td>${(s.size_bytes / 1024).toFixed(1)} KB</td><td></td>`;
+        const btn = document.createElement("button");
+        btn.className = "btn secondary";
+        btn.textContent = "Restore";
+        btn.onclick = async () => {
+          try {
+            await api(`/api/backup/snapshots/${encodeURIComponent(s.snapshot_id)}/restore`, { method: "POST" });
+            showToast(`Restored snapshot ${s.snapshot_id}`);
+            loadDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        tr.lastChild.appendChild(btn);
+        stbody.appendChild(tr);
+      }
+
+      // Channels
+      const ctbody = $("tbl-channels");
+      ctbody.innerHTML = "";
+      for (const ch of (chData.channels || [])) {
+        const tr = document.createElement("tr");
+        tr.innerHTML =
+          `<td><strong>${ch.lcn}</strong></td>` +
+          `<td>${ch.name}</td>` +
+          `<td>${ch.hd ? '<span class="badge ok">HD</span>' : '<span class="badge">SD</span>'}</td>` +
+          `<td>${(ch.frequency_khz / 1000).toFixed(1)} MHz ${ch.polarization}</td>` +
+          `<td><a href="/stream/${ch.lcn}" style="color:var(--accent)">/stream/${ch.lcn}</a></td>`;
+        ctbody.appendChild(tr);
+      }
+    }
+
+    async function bootstrap() {
+      const st = await api("/api/auth/status");
+      $("hdr-version").textContent = "v" + st.version;
+      $("hdr-mode").classList.toggle("hidden", !st.mock_mode);
+      $("view-setup").classList.add("hidden");
+      $("view-login").classList.add("hidden");
+      $("view-dashboard").classList.add("hidden");
+      $("hdr-controls").classList.add("hidden");
+
+      if (!st.initialized) {
+        $("view-setup").classList.remove("hidden");
+      } else if (!st.authenticated) {
+        $("view-login").classList.remove("hidden");
+      } else {
+        $("view-dashboard").classList.remove("hidden");
+        $("hdr-controls").classList.remove("hidden");
+        await loadDashboard();
+      }
+    }
+
+    $("form-setup").onsubmit = async (e) => {
+      e.preventDefault();
+      const p1 = $("setup-pass").value;
+      const p2 = $("setup-pass2").value;
+      if (p1 !== p2) { showToast("Passwords do not match.", true); return; }
+      try {
+        await api("/api/auth/setup", { method: "POST", json: { password: p1 } });
+        showToast("Admin password initialized.");
+        await bootstrap();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("form-login").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api("/api/auth/login", { method: "POST", json: { password: $("login-pass").value } });
+        $("login-pass").value = "";
+        await bootstrap();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-logout").onclick = async () => {
+      await api("/api/auth/logout", { method: "POST" });
+      await bootstrap();
+    };
+
+    $("btn-refresh").onclick = () => loadDashboard().then(() => showToast("Dashboard refreshed."));
+
+    $("btn-restart").onclick = async () => {
+      try {
+        await api("/api/system/restart", { method: "POST" });
+        showToast("Restart trigger touched. Service will reload shortly.");
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-scan").onclick = async () => {
+      try {
+        const res = await api("/api/scan", { method: "POST", json: { region: $("cfg-region").value } });
+        showToast(`Scan complete: ${res.channels_found} channels mapped.`);
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("form-config").onsubmit = async (e) => {
+      e.preventDefault();
+      const payload = {
+        friendly_name: $("cfg-name").value.trim(),
+        region: $("cfg-region").value,
+        github_repo: $("cfg-repo").value.trim(),
+        gdrive_rclone_remote: $("cfg-rclone-remote").value.trim(),
+        gdrive_rclone_config_path: $("cfg-rclone-cfg").value.trim(),
+        lan_only_media: $("cfg-lan").checked,
+        ssdp_enabled: $("cfg-ssdp").checked,
+        gdrive_backup_enabled: $("cfg-gdrive").checked,
+      };
+      const tok = $("cfg-token").value.trim();
+      if (tok) payload.github_token = tok;
+      try {
+        await api("/api/config", { method: "POST", json: payload });
+        showToast("Settings saved atomically.");
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-sync-gdrive").onclick = async () => {
+      try {
+        const res = await api("/api/backup/sync-gdrive", { method: "POST" });
+        showToast(res.synced ? `Synced ${res.filename} to Google Drive.` : (res.detail || res.status), !res.synced);
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-restore-upload").onclick = async () => {
+      const f = $("restore-file").files[0];
+      if (!f) { showToast("Select a .tar.gz backup archive first.", true); return; }
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const res = await api("/api/backup/restore", { method: "POST", body: fd });
+        showToast(`Restored ${res.restored_files.join(", ")} (snapshot: ${res.pre_restore_snapshot}).`);
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-check-update").onclick = async () => {
+      try {
+        const info = await api("/api/update/check");
+        $("u-lat").textContent = "v" + info.latest_version + (info.update_available ? " (Update Available)" : " (Up to date)");
+        $("u-auth").textContent = info.is_private_auth ? "Private PAT Authenticated" : "Public Anonymous";
+        $("u-notes").textContent = info.release_notes || "";
+        $("u-notes").classList.toggle("hidden", !info.release_notes);
+        $("btn-apply-update").disabled = !info.update_available;
+        showToast(`Checked ${info.repo}: latest is v${info.latest_version}`);
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-apply-update").onclick = async () => {
+      try {
+        const res = await api("/api/update/apply", { method: "POST", json: { force: false } });
+        showToast(`Applied v${res.target_version} (SHA-256 verified). Restart triggered.`);
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-rollback").onclick = async () => {
+      try {
+        const res = await api("/api/update/rollback", { method: "POST" });
+        showToast(`Rolled back to ${res.restored_snapshot}. Restart triggered.`);
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+    };
+
+    bootstrap().catch((err) => showToast(err.message, true));
+  </script>
+</body>
+</html>
