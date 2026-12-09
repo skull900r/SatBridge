@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import re
 import time
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import AsyncGenerator, Dict, Optional
 
 from app.config import ChannelEntry, ConfigStore, is_mock_mode
+
+logger = logging.getLogger("satbridge.tuner")
 
 TS_PACKET_SIZE = 188
 
@@ -279,25 +282,50 @@ class TunerManager:
                     "-O",
                     "file",
                     stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE,
                 )
                 if self._stream_generation != my_gen:
                     await self._terminate_proc(proc)
                     return
                 self._active_proc = proc
                 assert proc.stdout is not None
-                chunks = 0
-                while (max_chunks is None or chunks < max_chunks) and self._stream_generation == my_gen:
+                assert proc.stderr is not None
+
+                stderr_lines: list[str] = []
+
+                async def _drain_stderr() -> None:
                     try:
-                        data = await asyncio.wait_for(proc.stdout.read(TS_PACKET_SIZE * 7), timeout=2.0)
-                    except asyncio.TimeoutError:
-                        if proc.returncode is not None:
+                        while True:
+                            line = await proc.stderr.readline()
+                            if not line:
+                                break
+                            msg = line.decode("utf-8", errors="ignore").strip()
+                            if msg:
+                                stderr_lines.append(msg)
+                                if len(stderr_lines) > 20:
+                                    stderr_lines.pop(0)
+                    except Exception:
+                        pass
+
+                stderr_task = asyncio.create_task(_drain_stderr())
+                logger.info("Started tsp stream for LCN %d (%s, sid=%d)", channel.lcn, channel.name, channel.service_id)
+                chunks = 0
+                try:
+                    while (max_chunks is None or chunks < max_chunks) and self._stream_generation == my_gen:
+                        data = await proc.stdout.read(TS_PACKET_SIZE * 7)
+                        if not data:
                             break
-                        continue
-                    if not data:
-                        break
-                    yield data
-                    chunks += 1
+                        yield data
+                        chunks += 1
+                finally:
+                    stderr_task.cancel()
+                    if proc.returncode not in (None, 0) and chunks == 0:
+                        logger.warning(
+                            "tsp exited (rc=%s) with 0 bytes for LCN %d: %s",
+                            proc.returncode,
+                            channel.lcn,
+                            " | ".join(stderr_lines[-5:]),
+                        )
         finally:
             await self._cleanup_stream(my_gen)
 
