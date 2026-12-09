@@ -347,6 +347,133 @@ def filter_and_map_services(
     return result
 
 
+def _parse_int_str(val: Any, default: int = 0) -> int:
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str):
+        cleaned = val.replace(",", "").strip()
+        if cleaned.startswith("0x"):
+            return int(cleaned, 16)
+        if cleaned.isdigit():
+            return int(cleaned)
+    return default
+
+
+def parse_tsduck_tables_json(
+    parsed: Any,
+    bouquet_id: int,
+    region_id: int,
+) -> List[Dict[str, Any]]:
+    """Parse TSDuck --json-output NIT, SDT, and Freesat BAT (0xD3) tables into raw service dicts."""
+    if isinstance(parsed, dict):
+        tables = parsed.get("#nodes", [parsed])
+    elif isinstance(parsed, list):
+        tables = parsed
+    else:
+        tables = []
+
+    nit_ts: Dict[int, Dict[str, Any]] = {}
+    sdt_services: Dict[int, Dict[str, Any]] = {}
+    bat_entries: Dict[int, Tuple[int, int, bool]] = {}  # sid -> (lcn, tsid, is_regional_exact)
+
+    for tbl in tables:
+        if not isinstance(tbl, dict):
+            continue
+        tname = tbl.get("#name", "")
+        nodes = tbl.get("#nodes", [])
+
+        if tname == "NIT":
+            for node in nodes:
+                if not isinstance(node, dict) or node.get("#name") != "transport_stream":
+                    continue
+                tsid = _parse_int_str(node.get("transport_stream_id"), 0)
+                if not tsid:
+                    continue
+                for desc in node.get("#nodes", []):
+                    if isinstance(desc, dict) and desc.get("#name") == "satellite_delivery_system_descriptor":
+                        freq_hz = _parse_int_str(desc.get("frequency"), FREESAT_HOME_FREQ_KHZ * 1000)
+                        sr = _parse_int_str(desc.get("symbol_rate"), FREESAT_HOME_SR)
+                        pol_raw = str(desc.get("polarization", "horizontal")).lower()
+                        mod_sys = str(desc.get("modulation_system", "DVB-S2")).upper()
+                        mod_type = str(desc.get("modulation_type", "8PSK")).upper()
+                        nit_ts[tsid] = {
+                            "tsid": tsid,
+                            "onid": _parse_int_str(node.get("original_network_id"), 2),
+                            "frequency_khz": freq_hz // 1000,
+                            "polarization": "H" if pol_raw.startswith("h") else "V",
+                            "symbol_rate": sr,
+                            "delivery_system": "DVBS2" if "S2" in mod_sys else "DVBS",
+                            "modulation": "PSK/8" if "8PSK" in mod_type else "QPSK",
+                            "fec": str(desc.get("fec_inner", "2/3")),
+                        }
+
+        elif tname == "SDT":
+            tsid = _parse_int_str(tbl.get("transport_stream_id"), 0)
+            onid = _parse_int_str(tbl.get("original_network_id"), 2)
+            for svc in nodes:
+                if not isinstance(svc, dict) or svc.get("#name") != "service":
+                    continue
+                sid = _parse_int_str(svc.get("service_id"), 0)
+                if not sid:
+                    continue
+                svc_name = ""
+                for desc in svc.get("#nodes", []):
+                    if isinstance(desc, dict) and desc.get("#name") == "service_descriptor":
+                        svc_name = str(desc.get("service_name", "")).strip()
+                        break
+                if not svc_name:
+                    svc_name = f"Service {sid}"
+                ca_mode = bool(svc.get("ca_mode", False))
+                sdt_services[sid] = {
+                    "service_id": sid,
+                    "tsid": tsid,
+                    "onid": onid,
+                    "name": svc_name,
+                    "free_ca_mode": 1 if ca_mode else 0,
+                }
+
+        elif tname == "BAT" and _parse_int_str(tbl.get("bouquet_id"), -1) == bouquet_id:
+            for ts_node in nodes:
+                if not isinstance(ts_node, dict) or ts_node.get("#name") != "transport_stream":
+                    continue
+                tsid = _parse_int_str(ts_node.get("transport_stream_id"), 0)
+                for desc in ts_node.get("#nodes", []):
+                    if not isinstance(desc, dict):
+                        continue
+                    if desc.get("#name") == "generic_descriptor" and _parse_int_str(desc.get("tag"), -1) == 211:
+                        for hex_chunk in desc.get("#nodes", []):
+                            if not isinstance(hex_chunk, str):
+                                continue
+                            raw = bytes.fromhex(hex_chunk.replace(" ", ""))
+                            idx = 0
+                            while idx + 5 <= len(raw):
+                                sid = (raw[idx] << 8) | raw[idx + 1]
+                                list_len = raw[idx + 4]
+                                idx += 5
+                                end_idx = min(idx + list_len, len(raw))
+                                pos = idx
+                                while pos + 4 <= end_idx:
+                                    lcn_word = (raw[pos] << 8) | raw[pos + 1]
+                                    reg_word = (raw[pos + 2] << 8) | raw[pos + 3]
+                                    lcn = lcn_word & 0x0FFF
+                                    if lcn > 0 and reg_word in (0xFFFF, region_id):
+                                        is_exact = reg_word == region_id
+                                        prev = bat_entries.get(sid)
+                                        if prev is None or (is_exact and not prev[2]):
+                                            bat_entries[sid] = (lcn, tsid, is_exact)
+                                    pos += 4
+                                idx = end_idx
+
+    raw_services: List[Dict[str, Any]] = []
+    for sid, (lcn, bat_tsid, _) in bat_entries.items():
+        svc = sdt_services.get(sid)
+        if not svc:
+            continue
+        ts_meta = nit_ts.get(bat_tsid) or nit_ts.get(svc.get("tsid", 0)) or {}
+        raw_services.append({**ts_meta, **svc, "lcn": lcn})
+    return raw_services
+
+
 class FreesatScanner:
     """Tunes the single Freesat home mux (11426.5 H) to build channels.json and epg.xml."""
 
@@ -412,7 +539,7 @@ class FreesatScanner:
             "-P",
             "until",
             "--seconds",
-            "15",
+            "12",
             "-P",
             "tables",
             "--pid",
@@ -420,9 +547,11 @@ class FreesatScanner:
             "--pid",
             "17",
             "--pid",
-            "3841",
-            "--max-tables",
-            "64",
+            "3001",
+            "--pid",
+            "3002",
+            "--pid",
+            "3003",
             "--json-output",
             str(json_out_path),
             "-O",
@@ -449,46 +578,10 @@ class FreesatScanner:
                 except OSError:
                     pass
 
-        if isinstance(parsed, dict):
-            tables = parsed.get("#nodes", [parsed])
-        elif isinstance(parsed, list):
-            tables = parsed
-        else:
-            tables = []
-
-        # Parse NIT/BAT/SDT tables emitted by tsduck
-        sdt_services: Dict[int, Dict[str, Any]] = {}
-        bat_lcns: Dict[int, int] = {}
-        target_bouquet_id = region_meta["bouquet_id"]
-
-        for tbl in tables:
-            if not isinstance(tbl, dict):
-                continue
-            name = tbl.get("#name", "")
-            if name == "SDT":
-                for svc in tbl.get("services", []):
-                    sid = int(svc.get("service_id", 0))
-                    if sid:
-                        sdt_services[sid] = {
-                            "service_id": sid,
-                            "name": svc.get("service_name", f"Service {sid}"),
-                            "free_ca_mode": 1 if svc.get("CA_mode") else 0,
-                        }
-            elif name == "BAT" and int(tbl.get("bouquet_id", -1)) == target_bouquet_id:
-                for ts in tbl.get("transport_streams", []):
-                    for desc in ts.get("descriptors", []):
-                        for entry in desc.get("services", []):
-                            sid = int(entry.get("service_id", 0))
-                            lcn = int(entry.get("logical_channel_number", 0))
-                            if sid and lcn:
-                                bat_lcns[sid] = lcn
-
-        raw_services: List[Dict[str, Any]] = []
-        for sid, lcn in bat_lcns.items():
-            svc = sdt_services.get(sid)
-            if not svc:
-                continue
-            raw_services.append({**svc, "lcn": lcn})
-
+        raw_services = parse_tsduck_tables_json(
+            parsed,
+            bouquet_id=region_meta["bouquet_id"],
+            region_id=region_meta["region_id"],
+        )
         channels = filter_and_map_services(raw_services, region)
         return channels, None

@@ -21,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.backup import MAX_RESTORE_BYTES
-from app.freesat import classify_lcn_category, decode_freesat_huffman, filter_and_map_services
+from app.freesat import classify_lcn_category, decode_freesat_huffman, filter_and_map_services, parse_tsduck_tables_json
 from app.main import create_app
 from app.security import is_private_lan_ip
 
@@ -299,6 +299,67 @@ def test_freesat_encrypted_exclusion_and_huffman() -> None:
     bits = "011001010110110111111000"
     payload = bytes([0x1F, 0x01]) + int(bits, 2).to_bytes(3, "big")
     assert decode_freesat_huffman(payload) == "test"
+
+    # Real TSDuck #nodes NIT + SDT + BAT (tag 211 / 0xD3) parsing
+    sample_tsduck = [
+        {
+            "#name": "NIT",
+            "#nodes": [
+                {
+                    "#name": "transport_stream",
+                    "transport_stream_id": 2017,
+                    "original_network_id": 2,
+                    "#nodes": [
+                        {
+                            "#name": "satellite_delivery_system_descriptor",
+                            "frequency": "12,032,000,000",
+                            "polarization": "horizontal",
+                            "symbol_rate": "29,500,000",
+                            "modulation_system": "DVB-S2",
+                            "modulation_type": "8PSK",
+                            "fec_inner": "2/3",
+                        }
+                    ],
+                }
+            ],
+        },
+        {
+            "#name": "SDT",
+            "transport_stream_id": 2017,
+            "original_network_id": 2,
+            "#nodes": [
+                {
+                    "#name": "service",
+                    "service_id": 52474,
+                    "ca_mode": False,
+                    "#nodes": [{"#name": "service_descriptor", "service_name": "Test Freesat HD"}],
+                }
+            ],
+        },
+        {
+            "#name": "BAT",
+            "bouquet_id": 272,
+            "#nodes": [
+                {
+                    "#name": "transport_stream",
+                    "transport_stream_id": 2017,
+                    "#nodes": [
+                        {
+                            "#name": "generic_descriptor",
+                            "tag": 211,
+                            "#nodes": ["CC FA 1B 62 04 C0 9A FF FF"],
+                        }
+                    ],
+                }
+            ],
+        },
+    ]
+    parsed_raw = parse_tsduck_tables_json(sample_tsduck, bouquet_id=272, region_id=11)
+    assert len(parsed_raw) == 1
+    assert parsed_raw[0]["lcn"] == 154
+    assert parsed_raw[0]["name"] == "Test Freesat HD"
+    assert parsed_raw[0]["frequency_khz"] == 12032000
+    assert parsed_raw[0]["polarization"] == "H"
 
 
 # ---------------------------------------------------------------------------
