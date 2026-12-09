@@ -240,6 +240,8 @@ class TunerManager:
                     str(cfg.dvb_adapter),
                     "-f",
                     str(cfg.dvb_frontend),
+                    "-l",
+                    "EXTENDED",
                     "-c",
                     str(dvb_conf),
                     "-r",
