@@ -253,6 +253,7 @@ class TunerManager:
                 if not dvb_conf.exists():
                     raise RuntimeError("Channel configuration dvb_channels.conf missing; run a scan first.")
                 # Strictly pass argument list; channel.zap_name comes from validated channels.json
+                # Omit -P so dvbv5-zap filters hardware demux to a clean single-channel SPTS for Plex
                 proc = await asyncio.create_subprocess_exec(
                     "dvbv5-zap",
                     "-a",
@@ -264,12 +265,11 @@ class TunerManager:
                     "-c",
                     str(dvb_conf),
                     "-r",
-                    "-P",
                     "-o",
                     "-",
                     channel.zap_name,
                     stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
                 )
                 if self._stream_generation != my_gen:
                     await self._terminate_proc(proc)
