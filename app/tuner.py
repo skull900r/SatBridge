@@ -252,35 +252,25 @@ class TunerManager:
                     seq += 1
                     await asyncio.sleep(0.02)
             else:
-                # Strictly pass argument list from validated channels.json; tsp -P zap outputs a clean SPTS for Plex
-                delivery = "DVB-S2" if channel.delivery_system == "DVBS2" else "DVB-S"
-                polarity = "horizontal" if channel.polarization == "H" else "vertical"
-                modulation = "8-PSK" if channel.modulation == "PSK/8" else "QPSK"
+                dvb_conf = self.config_store.dvb_conf_path
+                if not dvb_conf.exists():
+                    raise RuntimeError("Channel configuration dvb_channels.conf missing; run a scan first.")
+                # Strictly pass argument list; channel.zap_name comes from validated channels.json
                 proc = await asyncio.create_subprocess_exec(
-                    "tsp",
-                    "-I",
-                    "dvb",
-                    "--adapter",
+                    "dvbv5-zap",
+                    "-a",
                     str(cfg.dvb_adapter),
-                    "--lnb",
-                    "Extended",
-                    "--delivery-system",
-                    delivery,
-                    "--frequency",
-                    str(channel.frequency_khz * 1000),
-                    "--polarity",
-                    polarity,
-                    "--symbol-rate",
-                    str(channel.symbol_rate),
-                    "--fec-inner",
-                    channel.fec,
-                    "--modulation",
-                    modulation,
+                    "-f",
+                    str(cfg.dvb_frontend),
+                    "-l",
+                    "EXTENDED",
+                    "-c",
+                    str(dvb_conf),
+                    "-r",
                     "-P",
-                    "zap",
-                    str(channel.service_id),
-                    "-O",
-                    "file",
+                    "-o",
+                    "-",
+                    channel.zap_name,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
@@ -308,7 +298,7 @@ class TunerManager:
                         pass
 
                 stderr_task = asyncio.create_task(_drain_stderr())
-                logger.info("Started tsp stream for LCN %d (%s, sid=%d)", channel.lcn, channel.name, channel.service_id)
+                logger.info("Started dvbv5-zap stream for LCN %d (%s)", channel.lcn, channel.name)
                 chunks = 0
                 try:
                     while (max_chunks is None or chunks < max_chunks) and self._stream_generation == my_gen:
@@ -321,7 +311,7 @@ class TunerManager:
                     stderr_task.cancel()
                     if proc.returncode not in (None, 0) and chunks == 0:
                         logger.warning(
-                            "tsp exited (rc=%s) with 0 bytes for LCN %d: %s",
+                            "dvbv5-zap exited (rc=%s) with 0 bytes for LCN %d: %s",
                             proc.returncode,
                             channel.lcn,
                             " | ".join(stderr_lines[-5:]),
