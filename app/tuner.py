@@ -249,25 +249,35 @@ class TunerManager:
                     seq += 1
                     await asyncio.sleep(0.02)
             else:
-                dvb_conf = self.config_store.dvb_conf_path
-                if not dvb_conf.exists():
-                    raise RuntimeError("Channel configuration dvb_channels.conf missing; run a scan first.")
-                # Strictly pass argument list; channel.zap_name comes from validated channels.json
-                # Omit -P so dvbv5-zap filters hardware demux to a clean single-channel SPTS for Plex
+                # Strictly pass argument list from validated channels.json; tsp -P zap outputs a clean SPTS for Plex
+                delivery = "DVB-S2" if channel.delivery_system == "DVBS2" else "DVB-S"
+                polarity = "horizontal" if channel.polarization == "H" else "vertical"
+                modulation = "8-PSK" if channel.modulation == "PSK/8" else "QPSK"
                 proc = await asyncio.create_subprocess_exec(
-                    "dvbv5-zap",
-                    "-a",
+                    "tsp",
+                    "-I",
+                    "dvb",
+                    "--adapter",
                     str(cfg.dvb_adapter),
-                    "-f",
-                    str(cfg.dvb_frontend),
-                    "-l",
-                    "EXTENDED",
-                    "-c",
-                    str(dvb_conf),
-                    "-r",
-                    "-o",
-                    "-",
-                    channel.zap_name,
+                    "--lnb",
+                    "Extended",
+                    "--delivery-system",
+                    delivery,
+                    "--frequency",
+                    str(channel.frequency_khz * 1000),
+                    "--polarity",
+                    polarity,
+                    "--symbol-rate",
+                    str(channel.symbol_rate),
+                    "--fec-inner",
+                    channel.fec,
+                    "--modulation",
+                    modulation,
+                    "-P",
+                    "zap",
+                    str(channel.service_id),
+                    "-O",
+                    "file",
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
