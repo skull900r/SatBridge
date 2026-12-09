@@ -237,10 +237,10 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Unknown Freesat channel LCN: {lcn_int}",
             )
-        if tuner_manager.is_busy():
+        if tuner_manager.state == "scanning":
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Tuner is currently {tuner_manager.state}.",
+                detail="Tuner is currently scanning.",
             )
 
         client_host = request.client.host if request.client else "unknown"

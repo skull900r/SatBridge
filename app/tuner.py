@@ -110,6 +110,7 @@ class TunerManager:
         self._active_client: Optional[str] = None
         self._started_at: Optional[float] = None
         self._active_proc: Optional[asyncio.subprocess.Process] = None
+        self._stream_generation: int = 0
 
     @property
     def state(self) -> str:
@@ -199,20 +200,38 @@ class TunerManager:
             return None
         return self.config_store.get_channel_map().get(lcn)
 
+    async def _terminate_proc(self, proc: Optional[asyncio.subprocess.Process]) -> None:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    await asyncio.wait_for(proc.wait(), timeout=1.0)
+                except Exception:
+                    pass
+
     async def stream_channel(
         self,
         lcn: int,
         client_host: str = "unknown",
         max_chunks: Optional[int] = None,
     ) -> AsyncGenerator[bytes, None]:
-        """Stream MPEG-TS bytes for a validated LCN using dvbv5-zap or mock generator."""
+        """Stream MPEG-TS bytes for a validated LCN, preempting any prior stream on channel change."""
         channel = self.resolve_channel(lcn)
         if channel is None:
             raise KeyError(f"Unknown channel LCN: {lcn}")
 
         async with self._lock:
-            if self._state != "idle":
-                raise RuntimeError(f"Tuner is busy ({self._state})")
+            if self._state == "scanning":
+                raise RuntimeError("Tuner is currently scanning")
+            if self._state == "streaming":
+                old_proc = self._active_proc
+                self._active_proc = None
+                await self._terminate_proc(old_proc)
+            self._stream_generation += 1
+            my_gen = self._stream_generation
             self._state = "streaming"
             self._active_lcn = channel.lcn
             self._active_channel_name = channel.name
@@ -225,7 +244,7 @@ class TunerManager:
         try:
             if mock:
                 seq = 0
-                while max_chunks is None or seq < max_chunks:
+                while (max_chunks is None or seq < max_chunks) and self._stream_generation == my_gen:
                     yield _build_mock_ts_chunk(channel.lcn, seq)
                     seq += 1
                     await asyncio.sleep(0.02)
@@ -252,32 +271,34 @@ class TunerManager:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
+                if self._stream_generation != my_gen:
+                    await self._terminate_proc(proc)
+                    return
                 self._active_proc = proc
                 assert proc.stdout is not None
                 chunks = 0
-                while max_chunks is None or chunks < max_chunks:
-                    data = await proc.stdout.read(TS_PACKET_SIZE * 7)
+                while (max_chunks is None or chunks < max_chunks) and self._stream_generation == my_gen:
+                    try:
+                        data = await asyncio.wait_for(proc.stdout.read(TS_PACKET_SIZE * 7), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        if proc.returncode is not None:
+                            break
+                        continue
                     if not data:
                         break
                     yield data
                     chunks += 1
         finally:
-            await self._cleanup_stream()
+            await self._cleanup_stream(my_gen)
 
-    async def _cleanup_stream(self) -> None:
+    async def _cleanup_stream(self, generation: Optional[int] = None) -> None:
+        if generation is not None and self._stream_generation != generation:
+            return
         proc = self._active_proc
         self._active_proc = None
-        if proc is not None and proc.returncode is None:
-            try:
-                proc.terminate()
-                await asyncio.wait_for(proc.wait(), timeout=2.0)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+        await self._terminate_proc(proc)
         async with self._lock:
-            if self._state == "streaming":
+            if (generation is None or self._stream_generation == generation) and self._state == "streaming":
                 self._state = "idle"
                 self._active_lcn = None
                 self._active_channel_name = None
@@ -286,4 +307,4 @@ class TunerManager:
 
     async def stop_all(self) -> None:
         """Stop any running tuner subprocess on shutdown."""
-        await self._cleanup_stream()
+        await self._cleanup_stream(generation=None)
