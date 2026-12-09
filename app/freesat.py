@@ -389,6 +389,10 @@ class FreesatScanner:
     ) -> Tuple[List[ChannelEntry], Optional[List[Dict[str, Any]]]]:
         """Invoke tsduck (tsp) on the Freesat home transponder (11426.5 H) without shell=True."""
         region_meta = UK_FREESAT_REGIONS[region]
+        json_out_path = self.config_store.data_dir / ".scan_tables.json"
+        if json_out_path.exists():
+            json_out_path.unlink()
+
         cmd = [
             "tsp",
             "-I",
@@ -406,6 +410,10 @@ class FreesatScanner:
             "--fec-inner",
             FREESAT_HOME_FEC,
             "-P",
+            "until",
+            "--seconds",
+            "15",
+            "-P",
             "tables",
             "--pid",
             "16",
@@ -415,31 +423,46 @@ class FreesatScanner:
             "3841",
             "--max-tables",
             "64",
-            "--json-line",
+            "--json-output",
+            str(json_out_path),
             "-O",
             "drop",
         ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=45.0)
-        if proc.returncode != 0:
-            raise RuntimeError(f"tsduck scan failed: {stderr.decode('utf-8', errors='ignore').strip()}")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=45.0)
+            if proc.returncode != 0:
+                raise RuntimeError(f"tsduck scan failed: {stderr.decode('utf-8', errors='ignore').strip()}")
 
-        # Parse JSON table lines emitted by tsduck (NIT/BAT/SDT)
+            if not json_out_path.exists():
+                raise RuntimeError("tsduck scan completed but produced no table JSON output.")
+
+            parsed = json.loads(json_out_path.read_text(encoding="utf-8"))
+        finally:
+            if json_out_path.exists():
+                try:
+                    json_out_path.unlink()
+                except OSError:
+                    pass
+
+        if isinstance(parsed, dict):
+            tables = parsed.get("#nodes", [parsed])
+        elif isinstance(parsed, list):
+            tables = parsed
+        else:
+            tables = []
+
+        # Parse NIT/BAT/SDT tables emitted by tsduck
         sdt_services: Dict[int, Dict[str, Any]] = {}
         bat_lcns: Dict[int, int] = {}
         target_bouquet_id = region_meta["bouquet_id"]
 
-        for line in stdout.decode("utf-8", errors="ignore").splitlines():
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                tbl = json.loads(line)
-            except json.JSONDecodeError:
+        for tbl in tables:
+            if not isinstance(tbl, dict):
                 continue
             name = tbl.get("#name", "")
             if name == "SDT":
