@@ -672,62 +672,89 @@ class FreesatScanner:
         )
         channels = filter_and_map_services(raw_services, region)
 
-        # Capture live Freesat EIT schedule from 10773.25 H (PID 18 & 3842)
-        programmes: Optional[List[Dict[str, Any]]] = None
-        eit_cmd = [
-            "tsp",
-            "-I",
-            "dvb",
-            "--adapter",
-            str(adapter),
-            "--lnb",
-            "Extended",
-            "--delivery-system",
-            "DVB-S2",
-            "--frequency",
-            "10773250000",
-            "--polarity",
-            "horizontal",
-            "--symbol-rate",
-            "23000000",
-            "--fec-inner",
-            "3/4",
-            "--modulation",
-            "8-PSK",
-            "-P",
-            "until",
-            "--seconds",
-            "18",
-            "-P",
-            "tables",
-            "--pid",
-            "18",
-            "--pid",
-            "3842",
-            "--json-output",
-            str(eit_out_path),
-            "-O",
-            "drop",
-        ]
-        try:
-            eit_proc = await asyncio.create_subprocess_exec(
-                *eit_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            await asyncio.wait_for(eit_proc.communicate(), timeout=45.0)
-            if eit_proc.returncode == 0 and eit_out_path.exists():
-                eit_parsed = json.loads(eit_out_path.read_text(encoding="utf-8"))
-                extracted = parse_tsduck_eit_json(eit_parsed)
-                if extracted:
-                    programmes = extracted
-        except Exception:
-            pass
-        finally:
+        # Capture live EIT schedule (PID 18 & 3842) across unique transponders in the lineup
+        # Prioritise transponders carrying lower LCNs (PSBs/main channels first), up to 18 muxes
+        seen_muxes: set[tuple[int, str]] = set()
+        unique_muxes: List[ChannelEntry] = []
+        for ch in sorted(channels, key=lambda c: c.lcn):
+            mux_key = (ch.frequency_khz, ch.polarization)
+            if mux_key not in seen_muxes:
+                seen_muxes.add(mux_key)
+                unique_muxes.append(ch)
+
+        merged_programmes: List[Dict[str, Any]] = []
+        seen_prog_keys: set[tuple[str, str, str]] = set()
+
+        for mux_ch in unique_muxes[:18]:
             if eit_out_path.exists():
                 try:
                     eit_out_path.unlink()
                 except OSError:
                     pass
+            delivery = "DVB-S2" if mux_ch.delivery_system == "DVBS2" else "DVB-S"
+            polarity = "horizontal" if mux_ch.polarization == "H" else "vertical"
+            modulation = "8-PSK" if mux_ch.modulation == "PSK/8" else "QPSK"
+            eit_cmd = [
+                "tsp",
+                "-I",
+                "dvb",
+                "--adapter",
+                str(adapter),
+                "--lnb",
+                "Extended",
+                "--delivery-system",
+                delivery,
+                "--frequency",
+                str(mux_ch.frequency_khz * 1000),
+                "--polarity",
+                polarity,
+                "--symbol-rate",
+                str(mux_ch.symbol_rate),
+                "--fec-inner",
+                mux_ch.fec,
+                "--modulation",
+                modulation,
+                "-P",
+                "until",
+                "--seconds",
+                "5",
+                "-P",
+                "tables",
+                "--pid",
+                "18",
+                "--pid",
+                "3842",
+                "--json-output",
+                str(eit_out_path),
+                "-O",
+                "drop",
+            ]
+            try:
+                eit_proc = await asyncio.create_subprocess_exec(
+                    *eit_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                await asyncio.wait_for(eit_proc.communicate(), timeout=15.0)
+                if eit_proc.returncode == 0 and eit_out_path.exists():
+                    eit_parsed = json.loads(eit_out_path.read_text(encoding="utf-8"))
+                    for prog in parse_tsduck_eit_json(eit_parsed):
+                        pkey = (prog["channel"], prog["start"].isoformat(), prog["title"])
+                        if pkey not in seen_prog_keys:
+                            seen_prog_keys.add(pkey)
+                            merged_programmes.append(prog)
+            except Exception:
+                pass
+            finally:
+                if eit_out_path.exists():
+                    try:
+                        eit_out_path.unlink()
+                    except OSError:
+                        pass
+
+        programmes: Optional[List[Dict[str, Any]]] = None
+        if merged_programmes:
+            merged_programmes.sort(key=lambda p: (p["channel"], p["start"]))
+            programmes = merged_programmes
 
         return channels, programmes
