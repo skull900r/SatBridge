@@ -224,13 +224,29 @@ class TunerManager:
         if proc is not None and proc.returncode is None:
             try:
                 proc.terminate()
-                await asyncio.wait_for(proc.wait(), timeout=2.0)
+                await asyncio.wait_for(proc.wait(), timeout=1.0)
             except Exception:
                 try:
                     proc.kill()
                     await asyncio.wait_for(proc.wait(), timeout=1.0)
                 except Exception:
                     pass
+
+    async def _reap_orphan_tuner_procs(self) -> None:
+        """Self-healing: reap any orphaned dvbv5-zap/tsp processes owned by the satbridge user."""
+        for bin_name in ("dvbv5-zap", "tsp"):
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "pkill",
+                    "-9",
+                    "-x",
+                    bin_name,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except Exception:
+                pass
 
     async def stream_channel(
         self,
@@ -391,9 +407,11 @@ class TunerManager:
                     err_msg = " | ".join(stderr_lines[-5:]) or f"rc={zap_proc.returncode}"
                     self._last_error = f"LCN {channel.lcn} 0-byte tune (attempt {attempt}): {err_msg}"
                     logger.warning("%s", self._last_error)
+                    if "resource busy" in err_msg.lower():
+                        await self._reap_orphan_tuner_procs()
                     if attempt < max_attempts:
                         self._self_heal_retries += 1
-                        await asyncio.sleep(0.4)
+                        await asyncio.sleep(0.5)
         finally:
             await self._cleanup_stream(my_gen)
 
@@ -417,6 +435,7 @@ class TunerManager:
     async def stop_all(self) -> None:
         """Stop any running tuner subprocess on shutdown."""
         await self._cleanup_stream(generation=None)
+        await self._reap_orphan_tuner_procs()
 
     async def probe_channel(self, lcn: int) -> Dict[str, object]:
         """Run a 3-second diagnostic tune of an LCN to verify RF lock and SPTS output."""
