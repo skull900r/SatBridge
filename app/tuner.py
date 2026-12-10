@@ -81,6 +81,10 @@ class TunerStatus:
     snr_db: float = 0.0
     ber: int = 0
     started_at: Optional[float] = None
+    bytes_streamed: int = 0
+    last_tune_ms: Optional[float] = None
+    last_error: Optional[str] = None
+    self_heal_retries: int = 0
     extra: Dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, object]:
@@ -98,6 +102,10 @@ class TunerStatus:
             "snr_db": round(self.snr_db, 1),
             "ber": self.ber,
             "uptime_seconds": round(time.time() - self.started_at, 1) if self.started_at else 0.0,
+            "bytes_streamed": self.bytes_streamed,
+            "last_tune_ms": round(self.last_tune_ms, 1) if self.last_tune_ms is not None else None,
+            "last_error": self.last_error,
+            "self_heal_retries": self.self_heal_retries,
         }
 
 
@@ -113,7 +121,12 @@ class TunerManager:
         self._active_client: Optional[str] = None
         self._started_at: Optional[float] = None
         self._active_proc: Optional[asyncio.subprocess.Process] = None
+        self._aux_proc: Optional[asyncio.subprocess.Process] = None
         self._stream_generation: int = 0
+        self._bytes_streamed: int = 0
+        self._last_tune_ms: Optional[float] = None
+        self._last_error: Optional[str] = None
+        self._self_heal_retries: int = 0
 
     @property
     def state(self) -> str:
@@ -152,6 +165,10 @@ class TunerManager:
             active_channel_name=self._active_channel_name,
             active_client=self._active_client,
             started_at=self._started_at,
+            bytes_streamed=self._bytes_streamed,
+            last_tune_ms=self._last_tune_ms,
+            last_error=self._last_error,
+            self_heal_retries=self._self_heal_retries,
         )
 
         if mock:
@@ -231,8 +248,11 @@ class TunerManager:
                 raise RuntimeError("Tuner is currently scanning")
             if self._state == "streaming":
                 old_proc = self._active_proc
+                old_aux = self._aux_proc
                 self._active_proc = None
+                self._aux_proc = None
                 await self._terminate_proc(old_proc)
+                await self._terminate_proc(old_aux)
             self._stream_generation += 1
             my_gen = self._stream_generation
             self._state = "streaming"
@@ -240,82 +260,140 @@ class TunerManager:
             self._active_channel_name = channel.name
             self._active_client = client_host
             self._started_at = time.time()
+            self._bytes_streamed = 0
+            self._last_error = None
 
         cfg = self.config_store.load_config()
         mock = is_mock_mode()
 
         try:
             if mock:
+                t0 = time.monotonic()
                 seq = 0
                 while (max_chunks is None or seq < max_chunks) and self._stream_generation == my_gen:
-                    yield _build_mock_ts_chunk(channel.lcn, seq)
+                    chunk = _build_mock_ts_chunk(channel.lcn, seq)
+                    if seq == 0:
+                        self._last_tune_ms = (time.monotonic() - t0) * 1000.0
+                    self._bytes_streamed += len(chunk)
+                    yield chunk
                     seq += 1
                     await asyncio.sleep(0.02)
             else:
                 dvb_conf = self.config_store.dvb_conf_path
                 if not dvb_conf.exists():
                     raise RuntimeError("Channel configuration dvb_channels.conf missing; run a scan first.")
-                # Strictly pass argument list; channel.zap_name comes from validated channels.json
-                proc = await asyncio.create_subprocess_exec(
-                    "dvbv5-zap",
-                    "-a",
-                    str(cfg.dvb_adapter),
-                    "-f",
-                    str(cfg.dvb_frontend),
-                    "-l",
-                    "EXTENDED",
-                    "-c",
-                    str(dvb_conf),
-                    "-r",
-                    "-P",
-                    "-o",
-                    "-",
-                    channel.zap_name,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                if self._stream_generation != my_gen:
-                    await self._terminate_proc(proc)
-                    return
-                self._active_proc = proc
-                assert proc.stdout is not None
-                assert proc.stderr is not None
 
-                stderr_lines: list[str] = []
+                # Self-healing: up to 2 attempts if the tuner exits with 0 bytes on initial lock
+                max_attempts = 2 if max_chunks is None else 1
+                for attempt in range(1, max_attempts + 1):
+                    if self._stream_generation != my_gen:
+                        break
+                    t0 = time.monotonic()
+                    import os as _os
 
-                async def _drain_stderr() -> None:
+                    r_fd, w_fd = _os.pipe()
                     try:
-                        while True:
-                            line = await proc.stderr.readline()
-                            if not line:
-                                break
-                            msg = line.decode("utf-8", errors="ignore").strip()
-                            if msg:
-                                stderr_lines.append(msg)
-                                if len(stderr_lines) > 20:
-                                    stderr_lines.pop(0)
-                    except Exception:
-                        pass
-
-                stderr_task = asyncio.create_task(_drain_stderr())
-                logger.info("Started dvbv5-zap stream for LCN %d (%s)", channel.lcn, channel.name)
-                chunks = 0
-                try:
-                    while (max_chunks is None or chunks < max_chunks) and self._stream_generation == my_gen:
-                        data = await proc.stdout.read(TS_PACKET_SIZE * 7)
-                        if not data:
-                            break
-                        yield data
-                        chunks += 1
-                finally:
-                    stderr_task.cancel()
-                    if proc.returncode not in (None, 0) and chunks == 0:
-                        logger.warning(
-                            "dvbv5-zap exited (rc=%s) with 0 bytes for LCN %d: %s",
-                            proc.returncode,
-                            channel.lcn,
-                            " | ".join(stderr_lines[-5:]),
+                        # 1. dvbv5-zap tunes the USB DVB-S2 frontend reliably with -l EXTENDED
+                        zap_proc = await asyncio.create_subprocess_exec(
+                            "dvbv5-zap",
+                            "-a",
+                            str(cfg.dvb_adapter),
+                            "-f",
+                            str(cfg.dvb_frontend),
+                            "-l",
+                            "EXTENDED",
+                            "-c",
+                            str(dvb_conf),
+                            "-r",
+                            "-P",
+                            "-o",
+                            "-",
+                            channel.zap_name,
+                            stdout=w_fd,
+                            stderr=asyncio.subprocess.PIPE,
                         )
+                    finally:
+                        _os.close(w_fd)
+
+                    try:
+                        # 2. tsp -P zap <service_id> filters the MPTS down to a clean single-channel SPTS
+                        tsp_proc = await asyncio.create_subprocess_exec(
+                            "tsp",
+                            "-I",
+                            "file",
+                            "-P",
+                            "zap",
+                            str(channel.service_id),
+                            "-O",
+                            "file",
+                            stdin=r_fd,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.DEVNULL,
+                        )
+                    finally:
+                        _os.close(r_fd)
+
+                    if self._stream_generation != my_gen:
+                        await self._terminate_proc(tsp_proc)
+                        await self._terminate_proc(zap_proc)
+                        return
+
+                    self._aux_proc = zap_proc
+                    self._active_proc = tsp_proc
+                    assert tsp_proc.stdout is not None
+                    assert zap_proc.stderr is not None
+
+                    stderr_lines: list[str] = []
+
+                    async def _drain_stderr() -> None:
+                        try:
+                            while True:
+                                line = await zap_proc.stderr.readline()
+                                if not line:
+                                    break
+                                msg = line.decode("utf-8", errors="ignore").strip()
+                                if msg:
+                                    stderr_lines.append(msg)
+                                    if len(stderr_lines) > 20:
+                                        stderr_lines.pop(0)
+                        except Exception:
+                            pass
+
+                    stderr_task = asyncio.create_task(_drain_stderr())
+                    logger.info(
+                        "Started SPTS pipeline for LCN %d (%s, sid=%d, attempt=%d)",
+                        channel.lcn,
+                        channel.name,
+                        channel.service_id,
+                        attempt,
+                    )
+                    chunks = 0
+                    try:
+                        while (max_chunks is None or chunks < max_chunks) and self._stream_generation == my_gen:
+                            data = await tsp_proc.stdout.read(TS_PACKET_SIZE * 7)
+                            if not data:
+                                break
+                            if chunks == 0:
+                                self._last_tune_ms = (time.monotonic() - t0) * 1000.0
+                            self._bytes_streamed += len(data)
+                            yield data
+                            chunks += 1
+                    finally:
+                        stderr_task.cancel()
+                        await self._terminate_proc(tsp_proc)
+                        await self._terminate_proc(zap_proc)
+                        self._active_proc = None
+                        self._aux_proc = None
+
+                    if chunks > 0 or self._stream_generation != my_gen:
+                        break
+
+                    err_msg = " | ".join(stderr_lines[-5:]) or f"rc={zap_proc.returncode}"
+                    self._last_error = f"LCN {channel.lcn} 0-byte tune (attempt {attempt}): {err_msg}"
+                    logger.warning("%s", self._last_error)
+                    if attempt < max_attempts:
+                        self._self_heal_retries += 1
+                        await asyncio.sleep(0.4)
         finally:
             await self._cleanup_stream(my_gen)
 
@@ -323,8 +401,11 @@ class TunerManager:
         if generation is not None and self._stream_generation != generation:
             return
         proc = self._active_proc
+        aux = self._aux_proc
         self._active_proc = None
+        self._aux_proc = None
         await self._terminate_proc(proc)
+        await self._terminate_proc(aux)
         async with self._lock:
             if (generation is None or self._stream_generation == generation) and self._state == "streaming":
                 self._state = "idle"
@@ -336,3 +417,46 @@ class TunerManager:
     async def stop_all(self) -> None:
         """Stop any running tuner subprocess on shutdown."""
         await self._cleanup_stream(generation=None)
+
+    async def probe_channel(self, lcn: int) -> Dict[str, object]:
+        """Run a 3-second diagnostic tune of an LCN to verify RF lock and SPTS output."""
+        channel = self.resolve_channel(lcn)
+        if channel is None:
+            raise KeyError(f"Unknown channel LCN: {lcn}")
+        if self._state != "idle":
+            raise RuntimeError(f"Tuner is currently {self._state}")
+
+        t0 = time.monotonic()
+        total_bytes = 0
+        ttfb_ms: Optional[float] = None
+        sync_valid = True
+        try:
+            async for chunk in self.stream_channel(lcn, client_host="diagnostics", max_chunks=4 if is_mock_mode() else 250):
+                if ttfb_ms is None:
+                    ttfb_ms = (time.monotonic() - t0) * 1000.0
+                total_bytes += len(chunk)
+                if len(chunk) % TS_PACKET_SIZE != 0 or (chunk and chunk[0] != 0x47):
+                    sync_valid = False
+                if (time.monotonic() - t0) >= 3.0:
+                    break
+        except Exception as exc:
+            return {
+                "lcn": channel.lcn,
+                "name": channel.name,
+                "service_id": channel.service_id,
+                "ok": False,
+                "bytes": total_bytes,
+                "ttfb_ms": round(ttfb_ms, 1) if ttfb_ms is not None else None,
+                "error": str(exc),
+            }
+
+        return {
+            "lcn": channel.lcn,
+            "name": channel.name,
+            "service_id": channel.service_id,
+            "ok": total_bytes > 0 and sync_valid,
+            "bytes": total_bytes,
+            "ttfb_ms": round(ttfb_ms, 1) if ttfb_ms is not None else None,
+            "sync_valid": sync_valid,
+            "error": None if total_bytes > 0 else (self._last_error or "No TS bytes received"),
+        }

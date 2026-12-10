@@ -377,6 +377,23 @@ def create_app(
             "updated_at": channels_file.updated_at,
         }
 
+    @app.post("/api/diagnostics/probe/{lcn}")
+    async def probe_channel(
+        lcn: str,
+        _session: Dict[str, object] = Depends(require_admin_csrf),
+    ) -> Dict[str, Any]:
+        if not lcn.isdigit():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Channel LCN must be a positive integer.")
+        lcn_int = int(lcn)
+        if tuner_manager.resolve_channel(lcn_int) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown Freesat channel LCN: {lcn_int}")
+        if tuner_manager.is_busy():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot probe while tuner is {tuner_manager.state}.",
+            )
+        return await tuner_manager.probe_channel(lcn_int)
+
     # ------------------------------------------------------------------
     # Backup, Restore, Snapshots & Google Drive rclone Sync
     # ------------------------------------------------------------------

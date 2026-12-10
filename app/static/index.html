@@ -166,6 +166,8 @@
           <div class="row"><span class="muted">RF Lock</span><span id="t-lock">—</span></div>
           <div class="row"><span class="muted">Signal Strength</span><span id="t-sig">—</span></div>
           <div class="row"><span class="muted">SNR (C/N)</span><span id="t-snr">—</span></div>
+          <div class="row"><span class="muted">Last Tune / Heal</span><span id="t-heal">—</span></div>
+          <div class="row"><span class="muted">Last Fault</span><span id="t-err" class="muted">None</span></div>
           <div class="meter"><div id="t-snr-bar" style="width:0%"></div></div>
           <div class="actions">
             <button class="btn" id="btn-scan">Scan Freesat Mux (11426.5 H)</button>
@@ -260,7 +262,7 @@
         <h2>Freesat Channel Lineup</h2>
         <table>
           <thead>
-            <tr><th>LCN</th><th>Channel Name</th><th>Format</th><th>Transponder</th><th>Stream</th></tr>
+            <tr><th>LCN</th><th>Channel Name</th><th>Format</th><th>Transponder</th><th>Stream</th><th>Probe</th></tr>
           </thead>
           <tbody id="tbl-channels"></tbody>
         </table>
@@ -374,6 +376,10 @@
         stbody.appendChild(tr);
       }
 
+      const tuneMs = st.tuner.last_tune_ms !== null && st.tuner.last_tune_ms !== undefined ? `${st.tuner.last_tune_ms} ms` : "—";
+      $("t-heal").textContent = `${tuneMs} (${st.tuner.self_heal_retries || 0} retries)`;
+      $("t-err").textContent = st.tuner.last_error || "None";
+
       // Channels
       const ctbody = $("tbl-channels");
       ctbody.innerHTML = "";
@@ -384,7 +390,31 @@
           `<td>${ch.name}</td>` +
           `<td>${ch.hd ? '<span class="badge ok">HD</span>' : '<span class="badge">SD</span>'}</td>` +
           `<td>${(ch.frequency_khz / 1000).toFixed(1)} MHz ${ch.polarization}</td>` +
-          `<td><a href="/stream/${ch.lcn}" style="color:var(--accent)">/stream/${ch.lcn}</a></td>`;
+          `<td><a href="/stream/${ch.lcn}" style="color:var(--accent)">/stream/${ch.lcn}</a></td>` +
+          `<td></td>`;
+        const pbtn = document.createElement("button");
+        pbtn.className = "btn secondary";
+        pbtn.textContent = "Test";
+        pbtn.onclick = async () => {
+          pbtn.disabled = true;
+          pbtn.textContent = "...";
+          try {
+            const res = await api(`/api/diagnostics/probe/${ch.lcn}`, { method: "POST" });
+            showToast(
+              res.ok
+                ? `LCN ${ch.lcn} OK: ${(res.bytes / 1024).toFixed(1)} KB in ${res.ttfb_ms} ms TTFB`
+                : `LCN ${ch.lcn} FAILED: ${res.error}`,
+              !res.ok
+            );
+            loadDashboard();
+          } catch (e) {
+            showToast(e.message, true);
+          } finally {
+            pbtn.disabled = false;
+            pbtn.textContent = "Test";
+          }
+        };
+        tr.lastChild.appendChild(pbtn);
         ctbody.appendChild(tr);
       }
     }

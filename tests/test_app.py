@@ -228,6 +228,15 @@ def test_auth_csrf_rate_limit_and_secret_isolation(isolated_app) -> None:
     bad_payload["github_repo"] = "evil/repo;rm -rf /"
     assert client.post("/api/config", json=bad_payload, headers={"X-CSRF-Token": csrf}).status_code == 422
 
+    # Diagnostic channel probe (authenticated + CSRF)
+    probe_ok = client.post("/api/diagnostics/probe/101", headers={"X-CSRF-Token": csrf})
+    assert probe_ok.status_code == 200
+    probe_json = probe_ok.json()
+    assert probe_json["ok"] is True
+    assert probe_json["bytes"] > 0
+    assert probe_json["sync_valid"] is True
+    assert client.post("/api/diagnostics/probe/101;id", headers={"X-CSRF-Token": csrf}).status_code == 400
+
     bad_rclone = dict(payload)
     bad_rclone["gdrive_rclone_remote"] = "gdrive:../escape;id"
     assert client.post("/api/config", json=bad_rclone, headers={"X-CSRF-Token": csrf}).status_code == 422
