@@ -172,6 +172,7 @@
           <div class="actions">
             <button class="btn" id="btn-scan">Scan Freesat Mux (11426.5 H)</button>
           </div>
+          <div id="scan-status" class="muted" style="font-size:0.84rem;margin-top:0.5rem"></div>
         </section>
 
         <!-- Plex / IPTV Endpoints -->
@@ -475,11 +476,36 @@
     };
 
     $("btn-scan").onclick = async () => {
+      const btn = $("btn-scan");
+      const statusEl = $("scan-status");
+      const origLabel = btn.textContent;
+      let elapsed = 0;
+      btn.disabled = true;
+      $("t-state").textContent = "SCANNING";
+      statusEl.style.color = "var(--accent)";
+      statusEl.textContent = "Scanning 11426.5 H & sweeping mux EPG... (0s)";
+      btn.textContent = "Scanning... (0s)";
+      const timer = setInterval(() => {
+        elapsed += 1;
+        btn.textContent = `Scanning... (${elapsed}s)`;
+        statusEl.textContent = `Scanning 11426.5 H & sweeping mux EPG... (${elapsed}s)`;
+      }, 1000);
       try {
         const res = await api("/api/scan", { method: "POST", json: { region: $("cfg-region").value } });
-        showToast(`Scan complete: ${res.channels_found} channels mapped.`);
+        const msg = `Scan complete in ${elapsed}s: ${res.channels_found} channels mapped.`;
+        statusEl.style.color = "var(--ok)";
+        statusEl.textContent = msg;
+        showToast(msg);
         await loadDashboard();
-      } catch (err) { showToast(err.message, true); }
+      } catch (err) {
+        statusEl.style.color = "var(--err)";
+        statusEl.textContent = `Scan failed: ${err.message}`;
+        showToast(err.message, true);
+      } finally {
+        clearInterval(timer);
+        btn.disabled = false;
+        btn.textContent = origLabel;
+      }
     };
 
     $("form-config").onsubmit = async (e) => {
