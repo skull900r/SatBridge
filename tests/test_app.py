@@ -21,7 +21,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.backup import MAX_RESTORE_BYTES
-from app.freesat import classify_lcn_category, decode_freesat_huffman, filter_and_map_services, parse_tsduck_tables_json
+from app.freesat import (
+    classify_lcn_category,
+    decode_freesat_huffman,
+    filter_and_map_services,
+    parse_tsduck_eit_json,
+    parse_tsduck_tables_json,
+)
 from app.main import create_app
 from app.security import is_private_lan_ip
 
@@ -369,6 +375,34 @@ def test_freesat_encrypted_exclusion_and_huffman() -> None:
     assert parsed_raw[0]["name"] == "Test Freesat HD"
     assert parsed_raw[0]["frequency_khz"] == 12032000
     assert parsed_raw[0]["polarization"] == "H"
+
+    sample_eit = [
+        {
+            "#name": "EIT",
+            "service_id": 6308,
+            "#nodes": [
+                {
+                    "#name": "event",
+                    "start_time": "2026-12-10 11:00:00",
+                    "duration": "01:00:00",
+                    "#nodes": [
+                        {
+                            "#name": "short_event_descriptor",
+                            "#nodes": [
+                                {"#name": "event_name", "#nodes": ["Live Commons Business Questions"]},
+                                {"#name": "text", "#nodes": ["Coverage from Westminster."]},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    progs = parse_tsduck_eit_json(sample_eit)
+    assert len(progs) == 1
+    assert progs[0]["channel"] == "6308"
+    assert progs[0]["title"] == "Live Commons Business Questions"
+    assert progs[0]["desc"] == "Coverage from Westminster."
 
 
 # ---------------------------------------------------------------------------

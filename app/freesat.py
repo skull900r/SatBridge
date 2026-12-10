@@ -474,6 +474,89 @@ def parse_tsduck_tables_json(
     return raw_services
 
 
+def parse_tsduck_eit_json(parsed: Any) -> List[Dict[str, Any]]:
+    """Parse TSDuck --json-output EIT tables into XMLTV programme dicts."""
+    if isinstance(parsed, dict):
+        tables = parsed.get("#nodes", [parsed])
+    elif isinstance(parsed, list):
+        tables = parsed
+    else:
+        tables = []
+
+    programmes: List[Dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    for tbl in tables:
+        if not isinstance(tbl, dict) or tbl.get("#name") != "EIT":
+            continue
+        sid = _parse_int_str(tbl.get("service_id"), 0)
+        if not sid:
+            continue
+        ch_id = str(sid)
+        for ev in tbl.get("#nodes", []):
+            if not isinstance(ev, dict) or ev.get("#name") != "event":
+                continue
+            start_raw = str(ev.get("start_time", "")).strip()
+            dur_raw = str(ev.get("duration", "")).strip()
+            if not start_raw or not dur_raw:
+                continue
+            try:
+                start_dt = datetime.strptime(start_raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            except ValueError:
+                try:
+                    start_dt = datetime.fromisoformat(start_raw.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+
+            dur_secs = 0
+            if ":" in dur_raw:
+                parts = dur_raw.split(":")
+                if len(parts) == 3 and all(p.isdigit() for p in parts):
+                    dur_secs = int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+            elif dur_raw.isdigit():
+                dur_secs = int(dur_raw)
+            if dur_secs <= 0:
+                continue
+            stop_dt = start_dt + timedelta(seconds=dur_secs)
+
+            title = ""
+            desc_text = ""
+            for desc in ev.get("#nodes", []):
+                if not isinstance(desc, dict) or desc.get("#name") != "short_event_descriptor":
+                    continue
+                for sub in desc.get("#nodes", []):
+                    if not isinstance(sub, dict):
+                        continue
+                    sname = sub.get("#name", "")
+                    val_nodes = sub.get("#nodes", [])
+                    text_val = " ".join(str(x) for x in val_nodes if isinstance(x, str)).strip()
+                    if sname == "event_name" and text_val:
+                        title = text_val
+                    elif sname == "text" and text_val:
+                        desc_text = text_val
+                if title:
+                    break
+
+            if not title:
+                continue
+            dedup_key = (ch_id, start_dt.isoformat(), title)
+            if dedup_key in seen:
+                continue
+            seen.add(dedup_key)
+            programmes.append(
+                {
+                    "channel": ch_id,
+                    "start": start_dt,
+                    "stop": stop_dt,
+                    "title": title,
+                    "desc": desc_text,
+                }
+            )
+
+    programmes.sort(key=lambda p: (p["channel"], p["start"]))
+    return programmes
+
+
 class FreesatScanner:
     """Tunes the single Freesat home mux (11426.5 H) to build channels.json and epg.xml."""
 
@@ -514,11 +597,13 @@ class FreesatScanner:
         adapter: int,
         region: str,
     ) -> Tuple[List[ChannelEntry], Optional[List[Dict[str, Any]]]]:
-        """Invoke tsduck (tsp) on the Freesat home transponder (11426.5 H) without shell=True."""
+        """Invoke tsduck (tsp) on 11426.5 H for NIT/SDT/BAT, then 10773.25 H for live Freesat EIT."""
         region_meta = UK_FREESAT_REGIONS[region]
         json_out_path = self.config_store.data_dir / ".scan_tables.json"
-        if json_out_path.exists():
-            json_out_path.unlink()
+        eit_out_path = self.config_store.data_dir / ".scan_eit.json"
+        for p in (json_out_path, eit_out_path):
+            if p.exists():
+                p.unlink()
 
         cmd = [
             "tsp",
@@ -526,6 +611,8 @@ class FreesatScanner:
             "dvb",
             "--adapter",
             str(adapter),
+            "--lnb",
+            "Extended",
             "--delivery-system",
             "DVB-S",
             "--frequency",
@@ -584,4 +671,63 @@ class FreesatScanner:
             region_id=region_meta["region_id"],
         )
         channels = filter_and_map_services(raw_services, region)
-        return channels, None
+
+        # Capture live Freesat EIT schedule from 10773.25 H (PID 18 & 3842)
+        programmes: Optional[List[Dict[str, Any]]] = None
+        eit_cmd = [
+            "tsp",
+            "-I",
+            "dvb",
+            "--adapter",
+            str(adapter),
+            "--lnb",
+            "Extended",
+            "--delivery-system",
+            "DVB-S2",
+            "--frequency",
+            "10773250000",
+            "--polarity",
+            "horizontal",
+            "--symbol-rate",
+            "23000000",
+            "--fec-inner",
+            "3/4",
+            "--modulation",
+            "8-PSK",
+            "-P",
+            "until",
+            "--seconds",
+            "18",
+            "-P",
+            "tables",
+            "--pid",
+            "18",
+            "--pid",
+            "3842",
+            "--json-output",
+            str(eit_out_path),
+            "-O",
+            "drop",
+        ]
+        try:
+            eit_proc = await asyncio.create_subprocess_exec(
+                *eit_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await asyncio.wait_for(eit_proc.communicate(), timeout=45.0)
+            if eit_proc.returncode == 0 and eit_out_path.exists():
+                eit_parsed = json.loads(eit_out_path.read_text(encoding="utf-8"))
+                extracted = parse_tsduck_eit_json(eit_parsed)
+                if extracted:
+                    programmes = extracted
+        except Exception:
+            pass
+        finally:
+            if eit_out_path.exists():
+                try:
+                    eit_out_path.unlink()
+                except OSError:
+                    pass
+
+        return channels, programmes
