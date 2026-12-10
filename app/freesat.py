@@ -103,8 +103,8 @@ FREESAT_SERVICE_LOGOS: Dict[int, str] = {
 }
 
 
-def resolve_channel_logo(service_id: int, name: str) -> str:
-    """Resolve a clean static logo URL by Freesat service ID or normalized channel name."""
+def resolve_channel_logo(service_id: int, name: str, lcn: int = 0) -> str:
+    """Resolve a clean static logo URL by Freesat service ID, normalized name, or per-LCN SVG badge."""
     if service_id in FREESAT_SERVICE_LOGOS:
         return FREESAT_SERVICE_LOGOS[service_id]
     norm = name.lower().strip()
@@ -116,8 +116,10 @@ def resolve_channel_logo(service_id: int, name: str) -> str:
         return "/static/logos/itv1.svg"
     if "channel 4" in norm:
         return "/static/logos/channel-4.svg"
-    if "channel 5" in norm:
+    if "channel 5" in norm or norm == "5 hd" or norm.startswith("5 "):
         return "/static/logos/channel-5.svg"
+    if lcn > 0:
+        return f"/static/logos/ch/{lcn}.svg"
     return "/static/logos/default.svg"
 
 
@@ -338,7 +340,7 @@ def filter_and_map_services(
                 hd=bool(svc.get("hd", "HD" in name.upper())),
                 encrypted=False,
                 category=classify_lcn_category(lcn),
-                logo_url=resolve_channel_logo(sid, name),
+                logo_url=resolve_channel_logo(sid, name, lcn=lcn),
                 zap_name=name,
                 epg_id=str(sid),
             )

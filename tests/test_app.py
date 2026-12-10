@@ -138,6 +138,11 @@ def test_hdhomerun_discovery_m3u_xmltv_and_headers(isolated_app) -> None:
         logo_path = "/" + logo_m.group(1).split("/", 3)[-1]
         assert client.get(logo_path).status_code == 200
 
+    badge_resp = client.get("/static/logos/ch/101.svg")
+    assert badge_resp.status_code == 200
+    assert badge_resp.headers["content-type"].startswith("image/svg+xml")
+    assert "BBC" in badge_resp.text
+
 
 # ---------------------------------------------------------------------------
 # 2. Mock MPEG-TS Streaming & Command-Injection Rejection

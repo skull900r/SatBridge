@@ -177,6 +177,45 @@ def create_app(
             if not ch.encrypted
         ]
 
+    @app.get("/static/logos/ch/{lcn}.svg")
+    async def channel_badge_svg(lcn: str) -> Response:
+        if not lcn.isdigit():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found.")
+        ch = tuner_manager.resolve_channel(int(lcn))
+        if ch is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found.")
+        cat_colors = {
+            "Entertainment": "#1d4ed8",
+            "News": "#b91c1c",
+            "Movies": "#6d28d9",
+            "Lifestyle": "#0f766e",
+            "Music": "#be185d",
+            "Kids": "#d97706",
+            "Radio": "#334155",
+        }
+        bg = cat_colors.get(ch.category, "#1e293b")
+        words = ch.name.strip().split()
+        if len(words) >= 2 and len(ch.name) > 10:
+            mid = max(1, len(words) // 2)
+            line1 = xml_escape(" ".join(words[:mid])[:14])
+            line2 = xml_escape(" ".join(words[mid:])[:14])
+            text_svg = (
+                f'<text x="60" y="54" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="16" fill="#ffffff">{line1}</text>'
+                f'<text x="60" y="78" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="15" fill="#e2e8f0">{line2}</text>'
+            )
+        else:
+            label = xml_escape(ch.name[:14])
+            text_svg = (
+                f'<text x="60" y="66" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="17" fill="#ffffff">{label}</text>'
+            )
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">'
+            f'<rect width="120" height="120" rx="18" fill="{bg}"/>'
+            f"{text_svg}"
+            "</svg>\n"
+        )
+        return Response(content=svg, media_type="image/svg+xml")
+
     @app.get("/static/logos/{filename}")
     async def channel_logo(filename: str) -> Response:
         if not filename.endswith((".svg", ".png")) or "/" in filename or ".." in filename or "\\" in filename:
