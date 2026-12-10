@@ -18,7 +18,7 @@
 ---
 
 ## Tested Hardware
-- **USB DVB-S2 Tuner:** **PCTV Systems DVB-S2 Stick 461e** (`USB ID 2013:0258`, mainline Linux `em28xx` kernel driver — plug-and-play on Debian/Ubuntu/Linux Mint without out-of-tree drivers)
+- **USB DVB-S2 Tuner:** **Hauppauge WinTV-Nova-S2** USB Freesat DVB-S2 TV Tuner (enumerates in Linux `lsusb` as `ID 2013:0258 PCTV Systems DVB-S2 Stick 461e`, using the mainline `em28xx` kernel driver — plug-and-play on Debian/Ubuntu/Linux Mint without out-of-tree drivers)
 - **Host:** Intel NUC (`x86_64`) running Ubuntu 24.04 LTS
 - **Dish / LNB:** Standard UK Astra 28.2°E dish with Universal/Extended Ku-band LNB (`10700–12750 MHz`)
 
