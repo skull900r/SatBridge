@@ -184,33 +184,47 @@ def create_app(
         ch = tuner_manager.resolve_channel(int(lcn))
         if ch is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found.")
+        norm = ch.name.lower()
         cat_colors = {
-            "Entertainment": "#1d4ed8",
-            "News": "#b91c1c",
-            "Movies": "#6d28d9",
+            "Entertainment": "#1e3a8a",
+            "News": "#991b1b",
+            "Movies": "#581c87",
             "Lifestyle": "#0f766e",
-            "Music": "#be185d",
-            "Kids": "#d97706",
+            "Music": "#9d174d",
+            "Kids": "#b45309",
             "Radio": "#334155",
         }
-        bg = cat_colors.get(ch.category, "#1e293b")
+        if norm.startswith("bbc"):
+            bg = "#991b1b"
+        elif norm.startswith(("itv", "stv", "utv")):
+            bg = "#0f766e"
+        elif norm.startswith(("channel 4", "e4", "more4", "film4", "4seven")):
+            bg = "#4c1d95"
+        elif norm.startswith(("5", "channel 5")):
+            bg = "#0369a1"
+        elif norm.startswith("sky"):
+            bg = "#312e81"
+        else:
+            bg = cat_colors.get(ch.category, "#1e293b")
+
         words = ch.name.strip().split()
-        if len(words) >= 2 and len(ch.name) > 10:
+        if len(words) >= 2 and len(ch.name) > 9:
             mid = max(1, len(words) // 2)
-            line1 = xml_escape(" ".join(words[:mid])[:14])
-            line2 = xml_escape(" ".join(words[mid:])[:14])
+            line1 = xml_escape(" ".join(words[:mid])[:15])
+            line2 = xml_escape(" ".join(words[mid:])[:15])
             text_svg = (
-                f'<text x="60" y="54" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="16" fill="#ffffff">{line1}</text>'
-                f'<text x="60" y="78" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="15" fill="#e2e8f0">{line2}</text>'
+                f'<text x="60" y="64" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="15" fill="#ffffff">{line1}</text>'
+                f'<text x="60" y="86" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="14" fill="#cbd5e1">{line2}</text>'
             )
         else:
-            label = xml_escape(ch.name[:14])
+            label = xml_escape(ch.name[:15])
             text_svg = (
-                f'<text x="60" y="66" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="17" fill="#ffffff">{label}</text>'
+                f'<text x="60" y="74" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="17" fill="#ffffff">{label}</text>'
             )
         svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">'
-            f'<rect width="120" height="120" rx="18" fill="{bg}"/>'
+            f'<rect width="120" height="120" rx="18" fill="{bg}" stroke="#ffffff" stroke-opacity="0.18" stroke-width="3"/>'
+            f'<text x="14" y="26" font-family="sans-serif" font-weight="700" font-size="14" fill="#94a3b8">{ch.lcn}</text>'
             f"{text_svg}"
             "</svg>\n"
         )

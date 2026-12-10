@@ -108,15 +108,15 @@ def resolve_channel_logo(service_id: int, name: str, lcn: int = 0) -> str:
     if service_id in FREESAT_SERVICE_LOGOS:
         return FREESAT_SERVICE_LOGOS[service_id]
     norm = name.lower().strip()
-    if "bbc one" in norm or "bbc 1" in norm:
+    if norm in ("bbc one", "bbc one hd", "bbc 1", "bbc 1 hd") or norm.startswith("bbc one "):
         return "/static/logos/bbc-one.svg"
-    if "bbc two" in norm or "bbc 2" in norm:
+    if norm in ("bbc two", "bbc two hd", "bbc 2", "bbc 2 hd") or norm.startswith("bbc two "):
         return "/static/logos/bbc-two.svg"
-    if "itv1" in norm or "itv 1" in norm or "stv" in norm or "utv" in norm:
+    if norm in ("itv1", "itv1 hd", "itv 1", "itv 1 hd"):
         return "/static/logos/itv1.svg"
-    if "channel 4" in norm:
+    if norm in ("channel 4", "channel 4 hd"):
         return "/static/logos/channel-4.svg"
-    if "channel 5" in norm or norm == "5 hd" or norm.startswith("5 "):
+    if norm in ("channel 5", "channel 5 hd", "5", "5 hd"):
         return "/static/logos/channel-5.svg"
     if lcn > 0:
         return f"/static/logos/ch/{lcn}.svg"
