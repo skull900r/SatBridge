@@ -2,6 +2,10 @@
 
 All notable changes to **SatBridge** are documented in this file.
 
+## [1.1.2] - 2026-12-11
+### Fixed
+- **Regional LCN Precedence (`0xFFFF` vs. Regional Match):** [`parse_tsduck_tables_json`](app/freesat.py) now sorts exact regional BAT matches (`reg_word == region_id`) ahead of `0xFFFF` wildcard fallbacks before LCN deduplication, ensuring regional channels like `BBC ONE WMHD` (`region_id=5`) win LCN `101` over `BBC ONE Ln HD`.
+
 ## [1.1.1] - 2026-12-11
 ### Fixed
 - **Stale `STREAMING` State Self-Healing:** [`_cleanup_stream`](app/tuner.py) now resets tuner state synchronously before awaiting subprocess termination so ASGI cancellation cannot leave `State: STREAMING` stuck, and `get_status()` self-heals any stale `STREAMING` state with no active `dvbv5-zap`/`tsp` process.

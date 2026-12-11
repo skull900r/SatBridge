@@ -586,7 +586,7 @@ def test_self_updater_public_private_and_rollback(isolated_app) -> None:
     chk_pub = client.get("/api/update/check")
     assert chk_pub.status_code == 200
     info = chk_pub.json()
-    assert info["current_version"] == "1.1.1"
+    assert info["current_version"] == "1.1.2"
     assert info["latest_version"] == "1.2.0"
     assert info["update_available"] is True
     assert info["is_private_auth"] is False
