@@ -552,8 +552,8 @@ def test_self_updater_public_private_and_rollback(isolated_app) -> None:
     chk_pub = client.get("/api/update/check")
     assert chk_pub.status_code == 200
     info = chk_pub.json()
-    assert info["current_version"] == "1.0.0"
-    assert info["latest_version"] == "1.1.0"
+    assert info["current_version"] == "1.1.0"
+    assert info["latest_version"] == "1.2.0"
     assert info["update_available"] is True
     assert info["is_private_auth"] is False
 
@@ -596,7 +596,7 @@ def test_self_updater_public_private_and_rollback(isolated_app) -> None:
     assert r_apply.status_code == 200, r_apply.text
     applied = r_apply.json()
     assert applied["status"] == "applied"
-    assert applied["target_version"] == "1.1.0"
+    assert applied["target_version"] == "1.2.0"
     assert len(applied["sha256_verified"]) == 64
     assert applied["restart_triggered"] is True
     assert (data_dir / ".restart-trigger").exists()

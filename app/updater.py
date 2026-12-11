@@ -114,7 +114,7 @@ class UpdateManager:
         is_private_auth = bool(secrets.github_token)
 
         if is_mock_mode():
-            latest_tag = "v1.1.0"
+            latest_tag = "v1.2.0"
             latest_ver = latest_tag.lstrip("v")
             update_available = parse_version_tuple(latest_ver) > parse_version_tuple(__version__)
             return {
@@ -122,9 +122,9 @@ class UpdateManager:
                 "current_version": __version__,
                 "latest_version": latest_ver,
                 "tag_name": latest_tag,
-                "published_at": "2026-12-01T12:00:00Z",
+                "published_at": "2026-12-11T12:00:00Z",
                 "release_notes": (
-                    "Mock release v1.1.0:\n"
+                    "Mock release v1.2.0:\n"
                     "- Improved Freesat HD regional bouquet matching\n"
                     "- Hardened backup & Google Drive rclone sync telemetry\n"
                     "- Verified SHA-256 self-updater with automatic rollback"
@@ -133,7 +133,7 @@ class UpdateManager:
                 "update_available": update_available,
                 "mock_mode": True,
                 "assets": [
-                    {"name": "satbridge-v1.1.0.tar.gz", "api_url": "https://api.github.com/repos/mock/assets/1"},
+                    {"name": "satbridge-v1.2.0.tar.gz", "api_url": "https://api.github.com/repos/mock/assets/1"},
                     {"name": "SHA256SUMS", "api_url": "https://api.github.com/repos/mock/assets/2"},
                 ],
             }
