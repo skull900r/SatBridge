@@ -430,6 +430,14 @@
         tr.lastChild.appendChild(pbtn);
         ctbody.appendChild(tr);
       }
+      loadLogs().catch(() => {});
+    }
+
+    async function loadLogs() {
+      const data = await api("/api/logs?limit=150");
+      const el = $("log-viewer");
+      el.textContent = (data.lines && data.lines.length) ? data.lines.join("\n") : "No logs recorded yet.";
+      el.scrollTop = el.scrollHeight;
     }
 
     async function bootstrap() {
