@@ -172,6 +172,7 @@
           <div class="actions">
             <button class="btn" id="btn-scan">Scan Freesat Mux (11426.5 H)</button>
             <button class="btn secondary" id="btn-reset-tuner">Reset Tuner</button>
+            <button class="btn danger" id="btn-reset-usb">Reset USB</button>
           </div>
           <div id="scan-status" class="muted" style="font-size:0.84rem;margin-top:0.5rem"></div>
         </section>
@@ -496,6 +497,21 @@
         showToast(`Tuner reset (${res.reaped_processes || 0} orphaned process(es) cleared).`);
         await loadDashboard();
       } catch (err) { showToast(err.message, true); }
+    };
+
+    $("btn-reset-usb").onclick = async () => {
+      const btn = $("btn-reset-usb");
+      btn.disabled = true;
+      btn.textContent = "Resetting USB...";
+      try {
+        await api("/api/tuner/usb-reset", { method: "POST" });
+        showToast("USB DVB-S2 tuner reset triggered. Ready in ~3s.");
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+      finally {
+        btn.disabled = false;
+        btn.textContent = "Reset USB";
+      }
     };
 
     $("btn-restart").onclick = async () => {

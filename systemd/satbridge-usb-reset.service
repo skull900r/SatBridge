@@ -1,0 +1,6 @@
+[Unit]
+Description=Reset SatBridge USB DVB-S2 Tuner Hardware (zero-sudo via path trigger)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/satbridge/.venv/bin/python -c "import fcntl, pathlib; p = pathlib.Path('/sys/class/dvb/dvb0.frontend0/device').resolve(); devs = [d for d in [p, *p.parents] if (d / 'busnum').exists() and (d / 'devnum').exists()]; d = devs[0]; bus = int((d / 'busnum').read_text()); dev = int((d / 'devnum').read_text()); f = open(f'/dev/bus/usb/{bus:03d}/{dev:03d}', 'wb'); fcntl.ioctl(f, 0x5514, 0); f.close()"

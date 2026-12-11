@@ -65,11 +65,14 @@ echo "==> Installing systemd units..."
 install -m 0644 "${INSTALL_DIR}/systemd/satbridge.service" /etc/systemd/system/satbridge.service
 install -m 0644 "${INSTALL_DIR}/systemd/satbridge-restart.path" /etc/systemd/system/satbridge-restart.path
 install -m 0644 "${INSTALL_DIR}/systemd/satbridge-restart.service" /etc/systemd/system/satbridge-restart.service
+install -m 0644 "${INSTALL_DIR}/systemd/satbridge-usb-reset.path" /etc/systemd/system/satbridge-usb-reset.path
+install -m 0644 "${INSTALL_DIR}/systemd/satbridge-usb-reset.service" /etc/systemd/system/satbridge-usb-reset.service
 install -m 0644 "${INSTALL_DIR}/systemd/satbridge-update.service" /etc/systemd/system/satbridge-update.service
 install -m 0644 "${INSTALL_DIR}/systemd/satbridge-update.timer" /etc/systemd/system/satbridge-update.timer
 
 systemctl daemon-reload
 systemctl enable --now satbridge-restart.path
+systemctl enable --now satbridge-usb-reset.path
 systemctl enable --now satbridge-update.timer
 systemctl enable --now satbridge.service
 

@@ -50,7 +50,7 @@ class _RingBufferLogHandler(logging.Handler):
 
 
 _LOG_BUFFER = _RingBufferLogHandler(maxlen=300)
-for _logger_name in ("satbridge", "satbridge.tuner", "satbridge.ssdp", "uvicorn.error", "uvicorn.access"):
+for _logger_name in ("satbridge", "uvicorn.error", "uvicorn.access"):
     _lg = logging.getLogger(_logger_name)
     if _lg.level == logging.NOTSET:
         _lg.setLevel(logging.INFO)
@@ -499,6 +499,12 @@ def create_app(
         _session: Dict[str, object] = Depends(require_admin_csrf),
     ) -> Dict[str, Any]:
         return await tuner_manager.force_reset()
+
+    @app.post("/api/tuner/usb-reset")
+    async def reset_usb_tuner(
+        _session: Dict[str, object] = Depends(require_admin_csrf),
+    ) -> Dict[str, Any]:
+        return await tuner_manager.reset_usb()
 
     # ------------------------------------------------------------------
     # Backup, Restore, Snapshots & Google Drive rclone Sync

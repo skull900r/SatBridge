@@ -275,6 +275,20 @@ class TunerManager:
         logger.info("Manual tuner reset completed (reaped=%d)", reaped)
         return {"status": "reset", "state": self._state, "reaped_processes": reaped}
 
+    async def reset_usb(self) -> Dict[str, object]:
+        """Release the tuner and touch .usb-reset-trigger for zero-sudo USB hardware reset."""
+        from datetime import datetime, timezone
+        from app.config import atomic_write_bytes
+
+        await self.force_reset()
+        trigger_path = self.config_store.data_dir / ".usb-reset-trigger"
+        payload = f"usb-reset-requested-at={datetime.now(timezone.utc).isoformat()}\n".encode("utf-8")
+        atomic_write_bytes(trigger_path, payload, mode=0o640)
+        if not is_mock_mode():
+            await asyncio.sleep(2.5)
+        logger.warning("USB tuner hardware reset triggered")
+        return {"status": "usb_reset_triggered", "mock_mode": is_mock_mode(), "state": self._state}
+
     async def stream_channel(
         self,
         lcn: int,

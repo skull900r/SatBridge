@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch SatBridge USB reset trigger for zero-sudo DVB-S2 USB hardware reset
+
+[Path]
+PathChanged=/opt/satbridge/data/.usb-reset-trigger
+Unit=satbridge-usb-reset.service
+
+[Install]
+WantedBy=multi-user.target

@@ -255,6 +255,10 @@ def test_auth_csrf_rate_limit_and_secret_isolation(isolated_app) -> None:
     reset_resp = client.post("/api/tuner/reset", headers={"X-CSRF-Token": csrf})
     assert reset_resp.status_code == 200
     assert reset_resp.json()["state"] == "idle"
+    usb_resp = client.post("/api/tuner/usb-reset", headers={"X-CSRF-Token": csrf})
+    assert usb_resp.status_code == 200
+    assert usb_resp.json()["status"] == "usb_reset_triggered"
+    assert (data_dir / ".usb-reset-trigger").exists()
 
     bad_rclone = dict(payload)
     bad_rclone["gdrive_rclone_remote"] = "gdrive:../escape;id"
