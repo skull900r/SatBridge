@@ -35,6 +35,9 @@ jobs:
 
   release:
     needs: test
+    env:
+      RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG_B64 }}
+      GDRIVE_RELEASE_REMOTE: ${{ vars.GDRIVE_RELEASE_REMOTE }}
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -61,10 +64,7 @@ jobs:
             dist/SHA256SUMS
 
       - name: Optional Google Drive mirror via rclone
-        if: ${{ secrets.RCLONE_CONFIG_B64 != '' && vars.GDRIVE_RELEASE_REMOTE != '' }}
-        env:
-          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG_B64 }}
-          GDRIVE_RELEASE_REMOTE: ${{ vars.GDRIVE_RELEASE_REMOTE }}
+        if: ${{ env.RCLONE_CONFIG_B64 != '' && env.GDRIVE_RELEASE_REMOTE != '' }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq rclone
           mkdir -p ~/.config/rclone
