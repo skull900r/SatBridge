@@ -2,6 +2,11 @@
 
 All notable changes to **SatBridge** are documented in this file.
 
+## [1.1.1] - 2026-12-11
+### Fixed
+- **Stale `STREAMING` State Self-Healing:** [`_cleanup_stream`](app/tuner.py) now resets tuner state synchronously before awaiting subprocess termination so ASGI cancellation cannot leave `State: STREAMING` stuck, and `get_status()` self-heals any stale `STREAMING` state with no active `dvbv5-zap`/`tsp` process.
+- **West Midlands Freesat Region ID:** Updated `england_hd_west_midlands` `region_id` from `11` (Yorkshire) to `5` in `app/config.py` so `BBC ONE WMHD` (`sid=8941`) maps to LCN `101`.
+
 ## [1.1.0] - 2026-12-11
 ### Added
 - **Clean SPTS Streaming Pipeline (`dvbv5-zap -l EXTENDED` → `tsp -P zap`):** Tunes UK Freesat DVB-S2 transponders (`10700–12750 MHz`) and filters the hardware demux down to a single-program transport stream (SPTS) per channel for Plex Live TV & DVR and Sparkle TV.
