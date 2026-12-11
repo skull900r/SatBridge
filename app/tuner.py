@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 import re
+import signal
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import AsyncGenerator, Dict, Optional
+from typing import AsyncGenerator, Awaitable, Callable, Dict, Optional
 
 from app.config import ChannelEntry, ConfigStore, is_mock_mode
 
@@ -232,27 +234,53 @@ class TunerManager:
                 except Exception:
                     pass
 
-    async def _reap_orphan_tuner_procs(self) -> None:
-        """Self-healing: reap any orphaned dvbv5-zap/tsp processes owned by the satbridge user."""
-        for bin_name in ("dvbv5-zap", "tsp"):
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    "pkill",
-                    "-9",
-                    "-x",
-                    bin_name,
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                await asyncio.wait_for(proc.wait(), timeout=2.0)
-            except Exception:
-                pass
+    async def _reap_orphan_tuner_procs(self) -> int:
+        """Self-healing: reap any orphaned dvbv5-zap/tsp processes owned by our UID via /proc."""
+        killed = 0
+        my_uid = os.getuid()
+        my_pid = os.getpid()
+        proc_root = Path("/proc")
+        if proc_root.is_dir():
+            for entry in proc_root.iterdir():
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                if pid == my_pid:
+                    continue
+                try:
+                    if entry.stat().st_uid != my_uid:
+                        continue
+                    comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+                    if comm in {"dvbv5-zap", "tsp"}:
+                        os.kill(pid, signal.SIGKILL)
+                        killed += 1
+                except Exception:
+                    continue
+        if killed:
+            logger.warning("Reaped %d orphaned tuner process(es)", killed)
+            await asyncio.sleep(0.3)
+        return killed
+
+    async def force_reset(self) -> Dict[str, object]:
+        """Force-stop any active or orphaned tuner processes and return tuner to idle."""
+        self._stream_generation += 1
+        await self._cleanup_stream(generation=None)
+        reaped = await self._reap_orphan_tuner_procs()
+        async with self._lock:
+            self._state = "idle"
+            self._active_lcn = None
+            self._active_channel_name = None
+            self._active_client = None
+            self._started_at = None
+        logger.info("Manual tuner reset completed (reaped=%d)", reaped)
+        return {"status": "reset", "state": self._state, "reaped_processes": reaped}
 
     async def stream_channel(
         self,
         lcn: int,
         client_host: str = "unknown",
         max_chunks: Optional[int] = None,
+        is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
     ) -> AsyncGenerator[bytes, None]:
         """Stream MPEG-TS bytes for a validated LCN, preempting any prior stream on channel change."""
         channel = self.resolve_channel(lcn)
@@ -269,6 +297,9 @@ class TunerManager:
                 self._aux_proc = None
                 await self._terminate_proc(old_proc)
                 await self._terminate_proc(old_aux)
+                await self._reap_orphan_tuner_procs()
+                # Allow USB em28xx driver a brief settle window to release frontend0
+                await asyncio.sleep(0.25)
             self._stream_generation += 1
             my_gen = self._stream_generation
             self._state = "streaming"
@@ -305,9 +336,8 @@ class TunerManager:
                     if self._stream_generation != my_gen:
                         break
                     t0 = time.monotonic()
-                    import os as _os
 
-                    r_fd, w_fd = _os.pipe()
+                    r_fd, w_fd = os.pipe()
                     try:
                         # 1. dvbv5-zap tunes the USB DVB-S2 frontend reliably with -l EXTENDED
                         zap_proc = await asyncio.create_subprocess_exec(
@@ -329,7 +359,7 @@ class TunerManager:
                             stderr=asyncio.subprocess.PIPE,
                         )
                     finally:
-                        _os.close(w_fd)
+                        os.close(w_fd)
 
                     try:
                         # 2. tsp -P zap <service_id> filters the MPTS down to a clean single-channel SPTS
@@ -347,7 +377,7 @@ class TunerManager:
                             stderr=asyncio.subprocess.DEVNULL,
                         )
                     finally:
-                        _os.close(r_fd)
+                        os.close(r_fd)
 
                     if self._stream_generation != my_gen:
                         await self._terminate_proc(tsp_proc)
@@ -360,6 +390,8 @@ class TunerManager:
                     assert zap_proc.stderr is not None
 
                     stderr_lines: list[str] = []
+                    last_activity = time.monotonic()
+                    stall_reason: Optional[str] = None
 
                     async def _drain_stderr() -> None:
                         try:
@@ -375,7 +407,32 @@ class TunerManager:
                         except Exception:
                             pass
 
+                    async def _watchdog() -> None:
+                        nonlocal stall_reason
+                        try:
+                            while self._stream_generation == my_gen:
+                                await asyncio.sleep(0.5)
+                                if is_disconnected is not None:
+                                    try:
+                                        if await is_disconnected():
+                                            logger.info("Client disconnected from LCN %d; stopping tuner", channel.lcn)
+                                            await self._terminate_proc(tsp_proc)
+                                            await self._terminate_proc(zap_proc)
+                                            return
+                                    except Exception:
+                                        pass
+                                idle_for = time.monotonic() - last_activity
+                                if idle_for > 10.0:
+                                    stall_reason = f"Stream stalled ({idle_for:.1f}s without TS data)"
+                                    logger.warning("LCN %d watchdog: %s", channel.lcn, stall_reason)
+                                    await self._terminate_proc(tsp_proc)
+                                    await self._terminate_proc(zap_proc)
+                                    return
+                        except asyncio.CancelledError:
+                            return
+
                     stderr_task = asyncio.create_task(_drain_stderr())
+                    watchdog_task = asyncio.create_task(_watchdog())
                     logger.info(
                         "Started SPTS pipeline for LCN %d (%s, sid=%d, attempt=%d)",
                         channel.lcn,
@@ -389,12 +446,14 @@ class TunerManager:
                             data = await tsp_proc.stdout.read(TS_PACKET_SIZE * 7)
                             if not data:
                                 break
+                            last_activity = time.monotonic()
                             if chunks == 0:
                                 self._last_tune_ms = (time.monotonic() - t0) * 1000.0
                             self._bytes_streamed += len(data)
                             yield data
                             chunks += 1
                     finally:
+                        watchdog_task.cancel()
                         stderr_task.cancel()
                         await self._terminate_proc(tsp_proc)
                         await self._terminate_proc(zap_proc)
@@ -404,10 +463,10 @@ class TunerManager:
                     if chunks > 0 or self._stream_generation != my_gen:
                         break
 
-                    err_msg = " | ".join(stderr_lines[-5:]) or f"rc={zap_proc.returncode}"
+                    err_msg = stall_reason or " | ".join(stderr_lines[-5:]) or f"rc={zap_proc.returncode}"
                     self._last_error = f"LCN {channel.lcn} 0-byte tune (attempt {attempt}): {err_msg}"
                     logger.warning("%s", self._last_error)
-                    if "resource busy" in err_msg.lower():
+                    if "resource busy" in err_msg.lower() or stall_reason:
                         await self._reap_orphan_tuner_procs()
                     if attempt < max_attempts:
                         self._self_heal_retries += 1

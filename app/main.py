@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import collections
+import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Deque, Dict, List, Optional
 from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
@@ -21,6 +24,38 @@ from app.ssdp import SSDPResponder
 from app.tuner import TunerManager
 from app.updater import UpdateConflictError, UpdateError, UpdateManager
 from app.version import APP_NAME, __version__
+
+
+class _RingBufferLogHandler(logging.Handler):
+    """Thread-safe in-memory ring buffer capturing SatBridge & Uvicorn logs for the dashboard."""
+
+    def __init__(self, maxlen: int = 300) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+        self._records: Deque[str] = collections.deque(maxlen=maxlen)
+        self.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = self.format(record)
+            with self._lock:
+                self._records.append(msg)
+        except Exception:
+            pass
+
+    def tail(self, limit: int = 150) -> List[str]:
+        with self._lock:
+            items = list(self._records)
+        return items[-max(1, min(limit, len(items) or 1)) :] if items else []
+
+
+_LOG_BUFFER = _RingBufferLogHandler(maxlen=300)
+for _logger_name in ("satbridge", "satbridge.tuner", "satbridge.ssdp", "uvicorn.error", "uvicorn.access"):
+    _lg = logging.getLogger(_logger_name)
+    if _lg.level == logging.NOTSET:
+        _lg.setLevel(logging.INFO)
+    if _LOG_BUFFER not in _lg.handlers:
+        _lg.addHandler(_LOG_BUFFER)
 
 
 class PasswordPayload(BaseModel):
@@ -299,7 +334,12 @@ def create_app(
         client_host = request.client.host if request.client else "unknown"
         limit = mock_chunks if is_mock_mode() else None
         return StreamingResponse(
-            tuner_manager.stream_channel(lcn_int, client_host=client_host, max_chunks=limit),
+            tuner_manager.stream_channel(
+                lcn_int,
+                client_host=client_host,
+                max_chunks=limit,
+                is_disconnected=request.is_disconnected,
+            ),
             media_type="video/mp2t",
             headers={"Cache-Control": "no-store"},
         )
@@ -446,6 +486,19 @@ def create_app(
                 detail=f"Cannot probe while tuner is {tuner_manager.state}.",
             )
         return await tuner_manager.probe_channel(lcn_int)
+
+    @app.get("/api/logs")
+    async def get_logs(
+        limit: int = Query(default=150, ge=10, le=300),
+        _session: Dict[str, object] = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        return {"lines": _LOG_BUFFER.tail(limit=limit)}
+
+    @app.post("/api/tuner/reset")
+    async def reset_tuner(
+        _session: Dict[str, object] = Depends(require_admin_csrf),
+    ) -> Dict[str, Any]:
+        return await tuner_manager.force_reset()
 
     # ------------------------------------------------------------------
     # Backup, Restore, Snapshots & Google Drive rclone Sync

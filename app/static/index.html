@@ -171,6 +171,7 @@
           <div class="meter"><div id="t-snr-bar" style="width:0%"></div></div>
           <div class="actions">
             <button class="btn" id="btn-scan">Scan Freesat Mux (11426.5 H)</button>
+            <button class="btn secondary" id="btn-reset-tuner">Reset Tuner</button>
           </div>
           <div id="scan-status" class="muted" style="font-size:0.84rem;margin-top:0.5rem"></div>
         </section>
@@ -267,6 +268,17 @@
           </thead>
           <tbody id="tbl-channels"></tbody>
         </table>
+      </section>
+
+      <!-- System & Tuner Logs -->
+      <section class="card" style="margin-top:1.25rem">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;border-bottom:1px solid var(--border);padding-bottom:0.5rem;margin-bottom:0.75rem">
+          <h2 style="margin:0;border:none;padding:0">System &amp; Tuner Logs</h2>
+          <div class="actions" style="margin:0">
+            <button class="btn secondary" id="btn-refresh-logs">Refresh Logs</button>
+          </div>
+        </div>
+        <pre id="log-viewer" style="max-height:300px;overflow-y:auto;margin:0">Loading logs...</pre>
       </section>
     </div>
   </main>
@@ -467,6 +479,16 @@
     };
 
     $("btn-refresh").onclick = () => loadDashboard().then(() => showToast("Dashboard refreshed."));
+
+    $("btn-refresh-logs").onclick = () => loadLogs().then(() => showToast("Logs refreshed.")).catch((e) => showToast(e.message, true));
+
+    $("btn-reset-tuner").onclick = async () => {
+      try {
+        const res = await api("/api/tuner/reset", { method: "POST" });
+        showToast(`Tuner reset (${res.reaped_processes || 0} orphaned process(es) cleared).`);
+        await loadDashboard();
+      } catch (err) { showToast(err.message, true); }
+    };
 
     $("btn-restart").onclick = async () => {
       try {

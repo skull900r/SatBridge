@@ -248,6 +248,14 @@ def test_auth_csrf_rate_limit_and_secret_isolation(isolated_app) -> None:
     assert probe_json["sync_valid"] is True
     assert client.post("/api/diagnostics/probe/101;id", headers={"X-CSRF-Token": csrf}).status_code == 400
 
+    # In-app logs & manual tuner reset
+    logs_resp = client.get("/api/logs?limit=50")
+    assert logs_resp.status_code == 200
+    assert isinstance(logs_resp.json()["lines"], list)
+    reset_resp = client.post("/api/tuner/reset", headers={"X-CSRF-Token": csrf})
+    assert reset_resp.status_code == 200
+    assert reset_resp.json()["state"] == "idle"
+
     bad_rclone = dict(payload)
     bad_rclone["gdrive_rclone_remote"] = "gdrive:../escape;id"
     assert client.post("/api/config", json=bad_rclone, headers={"X-CSRF-Token": csrf}).status_code == 422
