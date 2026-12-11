@@ -154,6 +154,21 @@ class TunerManager:
         """Query hardware signal telemetry via dvb-fe-tool or synthesize mock telemetry."""
         cfg = self.config_store.load_config()
         mock = is_mock_mode()
+        if (
+            not mock
+            and self._state == "streaming"
+            and self._active_proc is None
+            and self._aux_proc is None
+            and self._started_at is not None
+            and (time.time() - self._started_at) > 5.0
+        ):
+            logger.warning("Self-healed stale STREAMING state with no active tuner process")
+            self._state = "idle"
+            self._active_lcn = None
+            self._active_channel_name = None
+            self._active_client = None
+            self._started_at = None
+
         adapter_path = Path(f"/dev/dvb/adapter{cfg.dvb_adapter}/frontend{cfg.dvb_frontend}")
         present = True if mock else adapter_path.exists()
 
@@ -495,15 +510,14 @@ class TunerManager:
         aux = self._aux_proc
         self._active_proc = None
         self._aux_proc = None
+        if (generation is None or self._stream_generation == generation) and self._state == "streaming":
+            self._state = "idle"
+            self._active_lcn = None
+            self._active_channel_name = None
+            self._active_client = None
+            self._started_at = None
         await self._terminate_proc(proc)
         await self._terminate_proc(aux)
-        async with self._lock:
-            if (generation is None or self._stream_generation == generation) and self._state == "streaming":
-                self._state = "idle"
-                self._active_lcn = None
-                self._active_channel_name = None
-                self._active_client = None
-                self._started_at = None
 
     async def stop_all(self) -> None:
         """Stop any running tuner subprocess on shutdown."""
