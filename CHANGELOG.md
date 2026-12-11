@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to **SatBridge** are documented in this file.
+
+## [1.1.0] - 2026-12-11
+### Added
+- **Clean SPTS Streaming Pipeline (`dvbv5-zap -l EXTENDED` → `tsp -P zap`):** Tunes UK Freesat DVB-S2 transponders (`10700–12750 MHz`) and filters the hardware demux down to a single-program transport stream (SPTS) per channel for Plex Live TV & DVR and Sparkle TV.
+- **Live Freesat Discovery & Multi-Mux EIT EPG:** Parses TSDuck `#nodes` NIT, SDT, and Freesat BAT (`0xD3`) descriptors from `11426.5 H` and sweeps `PID 18 & 3842` across unique transponders to populate `/epg.xml`.
+- **Sparkle TV / IPTV Enrichment:** Added `url-tvg` and `x-tvg-url` headers to `/playlist.m3u`, Freesat LCN category `group-title` mapping (`Entertainment`, `News`, `Movies`, `Lifestyle`, `Music`, `Kids`, `Radio`), and per-channel broadcaster-colored SVG badges (`/static/logos/ch/{lcn}.svg`).
+- **In-App Diagnostics & Self-Healing:**
+  - Client-disconnect (`request.is_disconnected()`) and 10-second stream stall watchdog.
+  - Pure-Python `/proc` orphan reaper for `dvbv5-zap`/`tsp` on `Device or resource busy` and service shutdown.
+  - Per-channel **Test** probe (`POST /api/diagnostics/probe/{lcn}`), `Last Tune / Heal` & `Last Fault` telemetry, **Reset Tuner** (`POST /api/tuner/reset`), and live scan elapsed timer.
+  - In-app **System & Tuner Logs** viewer (`GET /api/logs`) and zero-sudo **Reset USB** hardware reset (`satbridge-usb-reset.path` + `POST /api/tuner/usb-reset`).
+- **Documentation:** Added Tested Hardware (`Hauppauge WinTV-Nova-S2` / `2013:0258 PCTV 461e`), TSDuck `.deb` setup, and Plex/Sparkle TV pairing guides to `README.md`.
+
+## [1.0.0] - 2026-12-08
+### Added
+- Initial release of **SatBridge** UK Freesat DVB-S2 to Plex/IPTV appliance.
+- Least-privilege `systemd` sandboxing (`satbridge` user, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, zero-sudo `satbridge-restart.path`).
+- Split trust boundary: private-LAN IP middleware on HDHomeRun/media endpoints and `scrypt` + `HttpOnly` session + double-submit `X-CSRF-Token` + sliding-window rate limiting on admin endpoints.
+- Verified `.tar.gz` backup/restore with `manifest.json` SHA-256 digests, local snapshots, and optional `rclone` Google Drive sync.
+- Public & private PAT GitHub Release self-updater with `SHA256SUMS` verification and rollback.
+- Full `SATBRIDGE_MOCK=1` workstation mock mode and `pytest` integration suite.

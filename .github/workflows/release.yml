@@ -46,7 +46,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           ARCHIVE="satbridge-${TAG}.tar.gz"
           mkdir -p "dist/satbridge-${TAG}"
-          cp -r app systemd requirements.txt install.sh README.md "dist/satbridge-${TAG}/"
+          cp -r app systemd requirements.txt install.sh README.md CHANGELOG.md "dist/satbridge-${TAG}/"
           find "dist/satbridge-${TAG}" -name "__pycache__" -type d -exec rm -rf {} +
           tar -C dist -czf "dist/${ARCHIVE}" "satbridge-${TAG}"
           (cd dist && sha256sum "${ARCHIVE}" > SHA256SUMS)
