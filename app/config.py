@@ -24,7 +24,7 @@ UK_FREESAT_REGIONS: Dict[str, Dict[str, Any]] = {
     "england_hd_west_midlands": {
         "label": "England HD: West Midlands",
         "bouquet_id": 272,
-        "region_id": 11,
+        "region_id": 5,
         "bbc_region": "BBC One West Midlands HD",
         "itv_region": "ITV1 Central West HD",
     },
