@@ -467,7 +467,9 @@ def parse_tsduck_tables_json(
                                 idx = end_idx
 
     raw_services: List[Dict[str, Any]] = []
-    for sid, (lcn, bat_tsid, _) in bat_entries.items():
+    # Sort exact regional matches (reg_word == region_id) before 0xFFFF fallbacks so they win LCN 101/103
+    ordered_entries = sorted(bat_entries.items(), key=lambda kv: (not kv[1][2], kv[1][0]))
+    for sid, (lcn, bat_tsid, _) in ordered_entries:
         svc = sdt_services.get(sid)
         if not svc:
             continue

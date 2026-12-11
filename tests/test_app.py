@@ -393,6 +393,40 @@ def test_freesat_encrypted_exclusion_and_huffman() -> None:
     assert parsed_raw[0]["frequency_khz"] == 12032000
     assert parsed_raw[0]["polarization"] == "H"
 
+    # Exact regional match (region_id=5) must win LCN 101 over an earlier 0xFFFF fallback
+    regional_tsduck = [
+        {
+            "#name": "SDT",
+            "transport_stream_id": 2017,
+            "#nodes": [
+                {"#name": "service", "service_id": 10363, "ca_mode": False, "#nodes": [{"#name": "service_descriptor", "service_name": "BBC ONE Ln HD"}]},
+                {"#name": "service", "service_id": 8941, "ca_mode": False, "#nodes": [{"#name": "service_descriptor", "service_name": "BBC ONE WMHD"}]},
+            ],
+        },
+        {
+            "#name": "BAT",
+            "bouquet_id": 272,
+            "#nodes": [
+                {
+                    "#name": "transport_stream",
+                    "transport_stream_id": 2017,
+                    "#nodes": [
+                        {
+                            "#name": "generic_descriptor",
+                            "tag": 211,
+                            # 10363 (0x287B) -> LCN 101 @ 0xFFFF; 8941 (0x22ED) -> LCN 101 @ region 5
+                            "#nodes": ["28 7B 00 01 04 C0 65 FF FF 22 ED 00 02 04 C0 65 00 05"],
+                        }
+                    ],
+                }
+            ],
+        },
+    ]
+    reg_mapped = filter_and_map_services(parse_tsduck_tables_json(regional_tsduck, bouquet_id=272, region_id=5), "england_hd_west_midlands")
+    assert len(reg_mapped) == 1
+    assert reg_mapped[0].lcn == 101
+    assert reg_mapped[0].name == "BBC ONE WMHD"
+
     sample_eit = [
         {
             "#name": "EIT",
