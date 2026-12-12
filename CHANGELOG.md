@@ -2,6 +2,10 @@
 
 All notable changes to **SatBridge** are documented in this file.
 
+## [1.1.4] - 2026-12-12
+### Added
+- **Mid-stream auto-recovery:** if a live stream stalls (10s without TS data) or the tuner errors after data was flowing, SatBridge now reaps stale tuner processes and re-tunes automatically (up to 3 times), requesting a USB tuner reset from the 2nd attempt. Previously the stream just ended and needed a manual Reset Tuner and Plex restart. Each event is logged and shown as the tuner's last error.
+
 ## [1.1.3] - 2026-12-11
 ### Fixed
 - **Release workflow:** `secrets` context in a step-level `if` invalidated `release.yml`; moved to job `env` so tag pushes build and attach `satbridge-vX.Y.Z.tar.gz` + `SHA256SUMS` for in-app updates.

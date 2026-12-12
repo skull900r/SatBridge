@@ -361,7 +361,10 @@ class TunerManager:
 
                 # Self-healing: up to 2 attempts if the tuner exits with 0 bytes on initial lock
                 max_attempts = 2 if max_chunks is None else 1
-                for attempt in range(1, max_attempts + 1):
+                attempt = 0
+                reconnects = 0
+                while attempt < max_attempts:
+                    attempt += 1
                     if self._stream_generation != my_gen:
                         break
                     t0 = time.monotonic()
@@ -489,7 +492,36 @@ class TunerManager:
                         self._active_proc = None
                         self._aux_proc = None
 
-                    if chunks > 0 or self._stream_generation != my_gen:
+                    if self._stream_generation != my_gen:
+                        break
+                    if chunks > 0:
+                        # Mid-stream failure (stall or tuner/USB error): auto-recover instead of
+                        # ending the client's stream. Disconnects/finished streams exit normally.
+                        recoverable = bool(stall_reason) or bool(stderr_lines)
+                        if recoverable and max_chunks is None and reconnects < 3:
+                            reconnects += 1
+                            attempt -= 1
+                            self._self_heal_retries += 1
+                            self._last_error = (
+                                f"LCN {channel.lcn} stream lost mid-stream "
+                                f"({stall_reason or ' | '.join(stderr_lines[-3:])}); auto-recovery {reconnects}/3"
+                            )
+                            logger.warning("%s", self._last_error)
+                            await self._reap_orphan_tuner_procs()
+                            if reconnects >= 2:
+                                try:
+                                    from app.config import atomic_write_bytes
+                                    atomic_write_bytes(
+                                        self.config_store.data_dir / ".usb-reset-trigger",
+                                        f"usb-reset-requested-at=auto-recovery-{time.time():.0f}\n".encode("utf-8"),
+                                        mode=0o640,
+                                    )
+                                    logger.warning("Auto-recovery: requested USB tuner reset")
+                                    await asyncio.sleep(4.0)
+                                except Exception as exc:
+                                    logger.warning("Auto-recovery USB reset failed: %s", exc)
+                            await asyncio.sleep(1.0)
+                            continue
                         break
 
                     err_msg = stall_reason or " | ".join(stderr_lines[-5:]) or f"rc={zap_proc.returncode}"
