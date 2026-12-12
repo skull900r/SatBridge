@@ -111,19 +111,25 @@ curl -s --max-time 5 http://127.0.0.1:5004/stream/101 | wc -c
 
 # View live logs
 sudo journalctl -u satbridge -n 30 --no-pager
+
+# Check for stream stalls and automatic recovery events
+sudo journalctl -u satbridge --since "1 hour ago" --no-pager | grep -iE "stall|auto-recovery|lost mid-stream|watchdog"
 ```
+
+### Stream Loss & Auto-Recovery (v1.1.4+)
+If a live stream stalls (10 s without TS data) or the tuner errors mid-stream, SatBridge reaps stale `dvbv5-zap`/`tsp` processes and re-tunes automatically (up to 3 times), requesting a USB tuner reset from the 2nd attempt. Each event is logged and shown as the tuner's last error. If it still fails, use **Reset Tuner** (or **Reset USB**) in the dashboard, then restart the Plex stream. Unexplained fan noise is usually a client-side transcode or other busy processes on the host, so check `ps -eo pid,pcpu,comm --sort=-pcpu | head` and `journalctl -k | grep -iE "usb|em28xx|thermal"`.
 
 ---
 
 ## Publishing a GitHub Release (Public or Private Repo)
 
-1. Bump `__version__` in `app/version.py` (e.g., `1.1.0`).
+1. Bump `__version__` in `app/version.py` (e.g., `1.1.5`) and the matching `current_version` assertion in `tests/test_app.py`, then add a `CHANGELOG.md` entry.
 2. Commit, tag, and push:
    ```bash
-   git tag -a v1.1.0 -m "Release v1.1.0"
+   git tag -a v1.1.5 -m "Release v1.1.5"
    ./scripts/push_all.sh
    ```
-3. GitHub Actions (`.github/workflows/release.yml`) runs `SATBRIDGE_MOCK=1 pytest`, builds `satbridge-v1.1.0.tar.gz` + `SHA256SUMS`, and publishes the GitHub Release.
+3. GitHub Actions (`.github/workflows/release.yml`) runs `SATBRIDGE_MOCK=1 pytest`, builds `satbridge-v1.1.5.tar.gz` + `SHA256SUMS`, and publishes the GitHub Release.
 4. For **private repositories**, generate a fine-grained GitHub PAT with **Contents: Read-only** permission and enter it in **SatBridge Dashboard → Settings → GitHub PAT**. It is stored in `/opt/satbridge/data/secrets.json` (`0600`) and never returned in API responses.
 
 ---
