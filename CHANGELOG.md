@@ -2,6 +2,14 @@
 
 All notable changes to **SatBridge** are documented in this file.
 
+## [1.1.5] - 2026-12-13
+### Fixed
+- **Channel-Switch Cleanup Race (`Device or resource busy`):** [`_cleanup_stream`](app/tuner.py) now holds the tuner lock until `dvbv5-zap`/`tsp` exit and orphan processes are reaped before marking the tuner `idle`, and `stream_channel` enforces a 0.3s `em28xx` settle window after any release so rapid channel changes no longer collide on `/dev/dvb/adapter0/frontend0`.
+- **TSDuck (`tsp`) Fault Capture:** [`stream_channel`](app/tuner.py) now captures `tsp` `stderr` into logs and `Last Fault` instead of discarding it to `DEVNULL`.
+
+### Added
+- **Active Client & Data Streamed Telemetry:** The dashboard tuner card now displays the connected client IP (`Active Client`) and formatted byte counter (`Data Streamed`).
+
 ## [1.1.4] - 2026-12-12
 ### Added
 - **Mid-stream auto-recovery:** if a live stream stalls (10s without TS data) or the tuner errors after data was flowing, SatBridge now reaps stale tuner processes and re-tunes automatically (up to 3 times), requesting a USB tuner reset from the 2nd attempt. Previously the stream just ended and needed a manual Reset Tuner and Plex restart. Each event is logged and shown as the tuner's last error.

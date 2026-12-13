@@ -163,6 +163,8 @@
           <div class="row"><span class="muted">State</span><strong id="t-state">—</strong></div>
           <div class="row"><span class="muted">Adapter</span><span id="t-adapter">—</span></div>
           <div class="row"><span class="muted">Active Channel</span><span id="t-channel">Idle</span></div>
+          <div class="row"><span class="muted">Active Client</span><span id="t-client">—</span></div>
+          <div class="row"><span class="muted">Data Streamed</span><span id="t-bytes">0 B</span></div>
           <div class="row"><span class="muted">RF Lock</span><span id="t-lock">—</span></div>
           <div class="row"><span class="muted">Signal Strength</span><span id="t-sig">—</span></div>
           <div class="row"><span class="muted">SNR (C/N)</span><span id="t-snr">—</span></div>
@@ -336,6 +338,15 @@
       $("t-channel").textContent = st.tuner.active_channel_name
         ? `${st.tuner.active_lcn} ${st.tuner.active_channel_name}`
         : "Idle";
+      $("t-client").textContent = st.tuner.active_client || "—";
+      const bytes = Number(st.tuner.bytes_streamed || 0);
+      $("t-bytes").textContent = bytes >= 1073741824
+        ? `${(bytes / 1073741824).toFixed(2)} GB`
+        : bytes >= 1048576
+          ? `${(bytes / 1048576).toFixed(1)} MB`
+          : bytes >= 1024
+            ? `${(bytes / 1024).toFixed(1)} KB`
+            : `${bytes} B`;
       $("t-lock").textContent = st.tuner.lock ? "LOCKED" : "NO LOCK";
       $("t-sig").textContent = `${st.tuner.signal_strength_dbm} dBm`;
       $("t-snr").textContent = `${st.tuner.snr_db} dB`;

@@ -129,6 +129,7 @@ class TunerManager:
         self._last_tune_ms: Optional[float] = None
         self._last_error: Optional[str] = None
         self._self_heal_retries: int = 0
+        self._last_release_mono: float = 0.0
 
     @property
     def state(self) -> str:
@@ -327,8 +328,12 @@ class TunerManager:
                 await self._terminate_proc(old_proc)
                 await self._terminate_proc(old_aux)
                 await self._reap_orphan_tuner_procs()
-                # Allow USB em28xx driver a brief settle window to release frontend0
-                await asyncio.sleep(0.25)
+                self._last_release_mono = time.monotonic()
+            if not is_mock_mode() and self._last_release_mono > 0:
+                since_release = time.monotonic() - self._last_release_mono
+                if since_release < 0.3:
+                    # Allow USB em28xx driver a brief settle window to release frontend0
+                    await asyncio.sleep(0.3 - since_release)
             self._stream_generation += 1
             my_gen = self._stream_generation
             self._state = "streaming"
@@ -406,7 +411,7 @@ class TunerManager:
                             "file",
                             stdin=r_fd,
                             stdout=asyncio.subprocess.PIPE,
-                            stderr=asyncio.subprocess.DEVNULL,
+                            stderr=asyncio.subprocess.PIPE,
                         )
                     finally:
                         os.close(r_fd)
@@ -419,23 +424,32 @@ class TunerManager:
                     self._aux_proc = zap_proc
                     self._active_proc = tsp_proc
                     assert tsp_proc.stdout is not None
+                    assert tsp_proc.stderr is not None
                     assert zap_proc.stderr is not None
 
                     stderr_lines: list[str] = []
+                    tsp_stderr_lines: list[str] = []
                     last_activity = time.monotonic()
                     stall_reason: Optional[str] = None
 
-                    async def _drain_stderr() -> None:
+                    async def _drain_stream(
+                        stream: asyncio.StreamReader,
+                        sink: list[str],
+                        prefix: str = "",
+                    ) -> None:
                         try:
                             while True:
-                                line = await zap_proc.stderr.readline()
+                                line = await stream.readline()
                                 if not line:
                                     break
                                 msg = line.decode("utf-8", errors="ignore").strip()
                                 if msg:
-                                    stderr_lines.append(msg)
-                                    if len(stderr_lines) > 20:
-                                        stderr_lines.pop(0)
+                                    entry = f"{prefix}{msg}" if prefix else msg
+                                    sink.append(entry)
+                                    if len(sink) > 20:
+                                        sink.pop(0)
+                                    if prefix and ("error" in msg.lower() or "warning" in msg.lower()):
+                                        logger.warning("LCN %d %s", channel.lcn, entry)
                         except Exception:
                             pass
 
@@ -463,7 +477,8 @@ class TunerManager:
                         except asyncio.CancelledError:
                             return
 
-                    stderr_task = asyncio.create_task(_drain_stderr())
+                    stderr_task = asyncio.create_task(_drain_stream(zap_proc.stderr, stderr_lines))
+                    tsp_stderr_task = asyncio.create_task(_drain_stream(tsp_proc.stderr, tsp_stderr_lines, prefix="tsp: "))
                     watchdog_task = asyncio.create_task(_watchdog())
                     logger.info(
                         "Started SPTS pipeline for LCN %d (%s, sid=%d, attempt=%d)",
@@ -487,24 +502,27 @@ class TunerManager:
                     finally:
                         watchdog_task.cancel()
                         stderr_task.cancel()
+                        tsp_stderr_task.cancel()
                         await self._terminate_proc(tsp_proc)
                         await self._terminate_proc(zap_proc)
                         self._active_proc = None
                         self._aux_proc = None
+                        self._last_release_mono = time.monotonic()
 
+                    combined_stderr = stderr_lines + tsp_stderr_lines
                     if self._stream_generation != my_gen:
                         break
                     if chunks > 0:
                         # Mid-stream failure (stall or tuner/USB error): auto-recover instead of
                         # ending the client's stream. Disconnects/finished streams exit normally.
-                        recoverable = bool(stall_reason) or bool(stderr_lines)
+                        recoverable = bool(stall_reason) or bool(combined_stderr)
                         if recoverable and max_chunks is None and reconnects < 3:
                             reconnects += 1
                             attempt -= 1
                             self._self_heal_retries += 1
                             self._last_error = (
                                 f"LCN {channel.lcn} stream lost mid-stream "
-                                f"({stall_reason or ' | '.join(stderr_lines[-3:])}); auto-recovery {reconnects}/3"
+                                f"({stall_reason or ' | '.join(combined_stderr[-3:])}); auto-recovery {reconnects}/3"
                             )
                             logger.warning("%s", self._last_error)
                             await self._reap_orphan_tuner_procs()
@@ -524,7 +542,7 @@ class TunerManager:
                             continue
                         break
 
-                    err_msg = stall_reason or " | ".join(stderr_lines[-5:]) or f"rc={zap_proc.returncode}"
+                    err_msg = stall_reason or " | ".join(combined_stderr[-5:]) or f"rc={zap_proc.returncode}"
                     self._last_error = f"LCN {channel.lcn} 0-byte tune (attempt {attempt}): {err_msg}"
                     logger.warning("%s", self._last_error)
                     if "resource busy" in err_msg.lower() or stall_reason:
@@ -536,20 +554,24 @@ class TunerManager:
             await self._cleanup_stream(my_gen)
 
     async def _cleanup_stream(self, generation: Optional[int] = None) -> None:
-        if generation is not None and self._stream_generation != generation:
-            return
-        proc = self._active_proc
-        aux = self._aux_proc
-        self._active_proc = None
-        self._aux_proc = None
-        if (generation is None or self._stream_generation == generation) and self._state == "streaming":
-            self._state = "idle"
-            self._active_lcn = None
-            self._active_channel_name = None
-            self._active_client = None
-            self._started_at = None
-        await self._terminate_proc(proc)
-        await self._terminate_proc(aux)
+        async with self._lock:
+            if generation is not None and self._stream_generation != generation:
+                return
+            proc = self._active_proc
+            aux = self._aux_proc
+            self._active_proc = None
+            self._aux_proc = None
+            await self._terminate_proc(proc)
+            await self._terminate_proc(aux)
+            if not is_mock_mode() and (proc is not None or aux is not None):
+                await self._reap_orphan_tuner_procs()
+                self._last_release_mono = time.monotonic()
+            if (generation is None or self._stream_generation == generation) and self._state == "streaming":
+                self._state = "idle"
+                self._active_lcn = None
+                self._active_channel_name = None
+                self._active_client = None
+                self._started_at = None
 
     async def stop_all(self) -> None:
         """Stop any running tuner subprocess on shutdown."""

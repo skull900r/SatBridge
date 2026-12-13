@@ -248,6 +248,12 @@ def test_auth_csrf_rate_limit_and_secret_isolation(isolated_app) -> None:
     assert probe_json["sync_valid"] is True
     assert client.post("/api/diagnostics/probe/101;id", headers={"X-CSRF-Token": csrf}).status_code == 400
 
+    # Verify _cleanup_stream left tuner idle with bytes_streamed recorded
+    status_after_probe = client.get("/api/status").json()["tuner"]
+    assert status_after_probe["state"] == "idle"
+    assert status_after_probe["active_client"] is None
+    assert status_after_probe["bytes_streamed"] > 0
+
     # In-app logs & manual tuner reset
     logs_resp = client.get("/api/logs?limit=50")
     assert logs_resp.status_code == 200
@@ -586,7 +592,7 @@ def test_self_updater_public_private_and_rollback(isolated_app) -> None:
     chk_pub = client.get("/api/update/check")
     assert chk_pub.status_code == 200
     info = chk_pub.json()
-    assert info["current_version"] == "1.1.4"
+    assert info["current_version"] == "1.1.5"
     assert info["latest_version"] == "1.2.0"
     assert info["update_available"] is True
     assert info["is_private_auth"] is False
