@@ -47,11 +47,41 @@ for f in config.json channels.json epg.xml; do
 done
 
 echo "==> Setting up Python virtual environment..."
-if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
-  python3 -m venv "${INSTALL_DIR}/.venv"
+VENV_DIR="${INSTALL_DIR}/.venv"
+SYS_PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
+REBUILD_VENV=0
+REBUILD_REASON=""
+
+if [[ ! -d "${VENV_DIR}" ]]; then
+  REBUILD_VENV=1
+  REBUILD_REASON="missing"
+elif [[ ! -x "${VENV_DIR}/bin/python" ]]; then
+  REBUILD_VENV=1
+  REBUILD_REASON="missing interpreter"
+elif [[ ! -d "${VENV_DIR}/lib/python${SYS_PY_VER}/site-packages" && ! -d "${VENV_DIR}/lib64/python${SYS_PY_VER}/site-packages" ]]; then
+  VENV_CFG_VER="$(grep -E '^version(_info)?[[:space:]]*=' "${VENV_DIR}/pyvenv.cfg" 2>/dev/null | head -n 1 | cut -d= -f2- | xargs || true)"
+  REBUILD_VENV=1
+  REBUILD_REASON="Python version mismatch (venv: ${VENV_CFG_VER:-unknown}, system: ${SYS_PY_VER})"
+elif [[ ! -x "${VENV_DIR}/bin/pip" ]] || ! "${VENV_DIR}/bin/python" -m pip --version >/dev/null 2>&1; then
+  REBUILD_VENV=1
+  REBUILD_REASON="broken pip"
 fi
-"${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip --quiet
-"${INSTALL_DIR}/.venv/bin/pip" install -r "${INSTALL_DIR}/requirements.txt" --quiet
+
+if [[ "${REBUILD_VENV}" -eq 1 ]]; then
+  if [[ -d "${VENV_DIR}" ]]; then
+    echo "==> Rebuilding Python virtual environment (${REBUILD_REASON})..."
+    rm -rf "${VENV_DIR}.bak"
+    mv "${VENV_DIR}" "${VENV_DIR}.bak"
+  else
+    echo "==> Creating Python virtual environment (Python ${SYS_PY_VER})..."
+  fi
+  python3 -m venv "${VENV_DIR}"
+fi
+"${VENV_DIR}/bin/python" -m pip install --upgrade pip --quiet
+"${VENV_DIR}/bin/python" -m pip install -r "${INSTALL_DIR}/requirements.txt" --quiet
+if [[ "${REBUILD_VENV}" -eq 1 && -d "${VENV_DIR}.bak" ]]; then
+  rm -rf "${VENV_DIR}.bak"
+fi
 
 echo "==> Applying least-privilege ownership & permissions..."
 chown -R "${SERVICE_USER}:${SERVICE_USER}" "${INSTALL_DIR}"
@@ -74,7 +104,13 @@ systemctl daemon-reload
 systemctl enable --now satbridge-restart.path
 systemctl enable --now satbridge-usb-reset.path
 systemctl enable --now satbridge-update.timer
-systemctl enable --now satbridge.service
+if [[ "${REBUILD_VENV}" -eq 1 ]]; then
+  systemctl enable satbridge.service
+  systemctl reset-failed satbridge.service 2>/dev/null || true
+  systemctl restart satbridge.service
+else
+  systemctl enable --now satbridge.service
+fi
 
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
   echo "==> Configuring UFW private-LAN rules for SatBridge (5004/tcp, 1900/udp)..."

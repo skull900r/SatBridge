@@ -2,6 +2,10 @@
 
 All notable changes to **SatBridge** are documented in this file.
 
+## [1.1.6] - 2026-12-24
+### Fixed
+- **OS/Python Upgrade Virtualenv Recovery (`install.sh`):** [`install.sh`](install.sh) now detects missing, broken, or Python minor-version-mismatched `/opt/satbridge/.venv` environments (including stale `python` symlinks after distro upgrades), backs up the old venv until reinstall completes, installs packages via `python -m pip`, and resets/restarts `satbridge.service` when the venv is rebuilt.
+
 ## [1.1.5] - 2026-12-13
 ### Fixed
 - **Channel-Switch Cleanup Race (`Device or resource busy`):** [`_cleanup_stream`](app/tuner.py) now holds the tuner lock until `dvbv5-zap`/`tsp` exit and orphan processes are reaped before marking the tuner `idle`, and `stream_channel` enforces a 0.3s `em28xx` settle window after any release so rapid channel changes no longer collide on `/dev/dvb/adapter0/frontend0`.
